@@ -101,12 +101,12 @@ Tauri starts Vite on `http://localhost:1420` and opens the desktop window. Use t
 | Command | Purpose |
 | --- | --- |
 | `npm run tauri dev` | Run the desktop app against the local API at `http://localhost:5174`. |
-| `npm run tauri pro` | Run the development build against the live API at `https://xboard.com.cn`. Changes can affect live data. |
+| `npm run tauri pro` | Run the development build against an online API. You must set `XB_API_BASE` explicitly (no official endpoint is built in), otherwise the launcher exits. Changes can affect live data. |
 | `npm run typecheck` | Check Vue components and TypeScript. |
 | `npm run build` | Build the desktop frontend into `dist/`. |
 | `node build.mjs --dry-run` | Preview the packaging commands without changing files or compiling. |
 
-Set `XB_API_BASE` to override the default API endpoint. The desktop launcher accepts this variable in both development modes.
+Set `XB_API_BASE` to point the app at an API endpoint. Release builds do not contact any cloud service by default and do not report visits or telemetry; cloud features (sign-in, sync, cloud notes, update checks) only become active once `XB_API_BASE` is configured at runtime or build time. The desktop launcher accepts this variable in both development modes.
 
 ### Website and admin console
 

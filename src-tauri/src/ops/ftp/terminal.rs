@@ -406,30 +406,23 @@ pub async fn rdp_open(req: RdpOpenReq) -> Result<String, String> {
         if host.is_empty() {
             return Err("请填写主机".into());
         }
-        let stored_cred = !req.username.trim().is_empty() && !req.password.is_empty();
-        if stored_cred {
-            let _ = sys_cmd("cmdkey")
-                .args([
-                    format!("/generic:TERMSRV/{host}"),
-                    format!("/user:{}", req.username.trim()),
-                    format!("/pass:{}", req.password),
-                ])
-                .status();
+        if host
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '/' | '\\' | '"' | '\''))
+        {
+            return Err("主机地址包含非法字符".into());
         }
+        // 安全：绝不在命令行里传递密码。cmdkey /pass 会让密码短暂暴露在进程命令行中，
+        // 改为仅拉起系统远程桌面，由 Windows 登录窗口交互输入账号密码。
+        let _ = (&req.username, &req.password);
         sys_cmd("mstsc")
             .arg(format!("/v:{host}:{}", req.port))
             .spawn()
             .map_err(|e| format!("打开远程桌面失败: {e}"))?;
-        if stored_cred {
-            let cleanup_host = host.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_secs(15));
-                let _ = sys_cmd("cmdkey")
-                    .arg(format!("/delete:TERMSRV/{cleanup_host}"))
-                    .status();
-            });
-        }
-        Ok(format!("已打开远程桌面 {host}:{}", req.port))
+        Ok(format!(
+            "已打开远程桌面 {host}:{}，请在 Windows 登录窗口输入账号密码",
+            req.port
+        ))
     })
     .await
 }

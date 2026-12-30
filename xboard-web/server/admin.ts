@@ -899,6 +899,10 @@ async function route(req: Req, res: Res, path: string, method: string, query: UR
   }
 
   if (method === 'POST' && path === '/api/admin/track') {
+    if (!checkRateLimit(`admin-track:${extractClientIp(req.headers)}`, 120, 60 * 1000)) {
+      send(res, 429, { message: '请求过于频繁' }, req)
+      return
+    }
     const body = await readBody(req)
     await insertVisit(body, 'web', extractClientIp(req.headers, req.socket?.remoteAddress))
     send(res, 200, { ok: true })

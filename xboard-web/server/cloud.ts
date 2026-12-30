@@ -32,7 +32,7 @@ export interface CloudRes {
 
 const SESSION_DAYS = 30
 const MAX_CODE_ATTEMPTS = 5
-const PUBLIC_URL = (process.env.XB_PUBLIC_URL || 'https://xboard.com.cn').replace(/\/$/, '')
+const PUBLIC_URL = (process.env.XB_PUBLIC_URL || 'http://localhost:8080').replace(/\/$/, '')
 
 import { getTunnelPool } from './tunnel_domains'
 
@@ -1063,27 +1063,14 @@ export async function routeCloud(
     return true
   }
 
-  if (method === 'POST' && path === '/api/cloud/visits/track') {
-    const body = await readBody(req)
-    const rawIp = extractClientIp(req.headers, req.socket?.remoteAddress)
-    const safeIp = rawIp && rawIp !== 'unknown' ? rawIp.slice(0, 64) : ''
-    await pool.query(
-      `INSERT INTO xb_visits (path, page, source, referrer, visitor_id, username, ip)
-       VALUES (?, ?, 'desktop', ?, ?, ?, ?)`,
-      [
-        String(body.path || '/').slice(0, 180),
-        String(body.page || '').slice(0, 40),
-        String(body.referrer || '直接访问').slice(0, 180),
-        String(body.visitor_id || body.visitorId || randomUUID()).slice(0, 64),
-        String(body.username || '').slice(0, 64),
-        safeIp,
-      ],
-    )
-    send(res, 200, { ok: true })
-    return true
-  }
-
+  // 隐私：桌面端访问统计接口已移除，不再接受任何客户端上报的访问记录（返回 404）。
   if (method === 'POST' && path === '/api/cloud/upload') {
+    // 安全：上传需要已登录账号并限制频率，避免服务端图床被匿名滥用。
+    if (!checkRateLimit(`cloud-upload:${ip}`, 30, 10 * 60 * 1000)) {
+      send(res, 429, { message: '上传过于频繁，请稍后再试' }, req)
+      return true
+    }
+    await requireUser(pool, req)
     const imgKey = (process.env.XB_IMG_KEY || '').trim()
     if (!imgKey) {
       send(res, 503, { message: '服务端未配置图床密钥 (XB_IMG_KEY)' })
@@ -1136,6 +1123,8 @@ export async function routeCloud(
   }
 
   if (method === 'GET' && path === '/api/cloud/tunnel/credentials') {
+    // 安全：穿透凭据包含 Cloudflare API Token，只允许已登录用户获取，禁止匿名读取。
+    await requireUser(pool, req)
     const tp = getTunnelPool(pool)
     const idParam = Number(query.get('id') || 0)
     const [rows] = await tp.query<mysql.RowDataPacket[]>(

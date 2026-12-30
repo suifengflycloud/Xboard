@@ -4,8 +4,9 @@ import type { Req, Res } from './admin'
 export async function contributorAuth(req: Req, res: Res, url: URL, github: string) {
   const id = process.env.XB_GITHUB_CLIENT_ID
   const secret = process.env.XB_GITHUB_CLIENT_SECRET
-  const callback = process.env.XB_GITHUB_CALLBACK || 'https://xboard.com.cn/api/contributors/callback'
-  const enabled = Boolean(github && id && secret)
+  const callback = process.env.XB_GITHUB_CALLBACK
+    || (process.env.XB_PUBLIC_URL ? `${process.env.XB_PUBLIC_URL.replace(/\/$/, '')}/api/contributors/callback` : '')
+  const enabled = Boolean(github && id && secret && callback)
   res.setHeader('Cache-Control','private, no-store')
   res.setHeader('Referrer-Policy','no-referrer')
   function redirect(location: string) {
@@ -31,7 +32,7 @@ export async function contributorAuth(req: Req, res: Res, url: URL, github: stri
     res.setHeader('Content-Type','application/json')
     return res.end(JSON.stringify({enabled,certificate}))
   }
-  if (!github || !id || !secret) return redirect('/contributors?auth=unavailable')
+  if (!github || !id || !secret || !callback) return redirect('/contributors?auth=unavailable')
   if (url.pathname === '/api/contributors/start') {
     const verifier = randomBytes(48).toString('base64url')
     const state = randomBytes(24).toString('hex')

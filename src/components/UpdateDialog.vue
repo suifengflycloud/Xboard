@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed } from 'vue'
 import { NButton, NModal, NProgress } from 'naive-ui'
 import { useAppUpdateStore } from '@/stores/appUpdate'
 
@@ -14,11 +14,7 @@ function formatBytes(value: number) {
   return `${(value / (1024 * 1024)).toFixed(1)} MB`
 }
 
-onMounted(() => {
-  window.setTimeout(() => {
-    void store.check({ silent: true })
-  }, 2800)
-})
+// 隐私：不在启动时自动检测更新，避免静默连接远端服务；仅在用户手动点击“检查更新”时请求。
 </script>
 
 <template>

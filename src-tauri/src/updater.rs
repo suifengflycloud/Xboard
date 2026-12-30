@@ -48,7 +48,8 @@ fn verify_release(req: &UpdateDownloadReq, public_key: &str) -> Result<(), Strin
     }
     let trimmed_key = public_key.trim();
     if trimmed_key.is_empty() {
-        return Ok(());
+        // 安全：未在编译期内置更新公钥时拒绝安装，避免同源 SHA-256 被篡改后仍被接受。
+        return Err("未配置更新签名公钥（XB_UPDATE_PUBLIC_KEY），已阻止安装".into());
     }
     let key = STANDARD
         .decode(trimmed_key)
@@ -418,7 +419,8 @@ mod tests {
             signature,
         };
         assert!(verify_release(&req, &key).is_ok());
-        assert!(verify_release(&req, "").is_ok());
+        // 安全：未在编译期内置更新公钥时必须拒绝安装
+        assert!(verify_release(&req, "").is_err());
         assert!(verify_release(&req, "invalid-key").is_err());
         req.version.push('2');
         assert!(verify_release(&req, &key).is_err());

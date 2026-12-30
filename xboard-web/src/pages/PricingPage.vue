@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import QRCode from 'qrcode'
 import type { AdminPlan } from '../admin/types'
 
 type PayType = 'alipay' | 'wxpay'
@@ -26,10 +27,34 @@ const formError = ref('')
 const pending = ref<PendingPay | null>(null)
 const result = ref<{ licenseCode: string; orderNo: string; email: string } | null>(null)
 const copied = ref(false)
+// 隐私：支付二维码改在浏览器本地生成，不再把支付链接发送给第三方二维码服务。
+const qrDataUrl = ref('')
 const route = useRoute()
 const router = useRouter()
 let pollTimer = 0
 let copiedTimer = 0
+
+watch(
+  () => pending.value?.qrcode || '',
+  (value) => {
+    if (!value) {
+      qrDataUrl.value = ''
+      return
+    }
+    let cancelled = false
+    QRCode.toDataURL(value, { width: 220, margin: 1, errorCorrectionLevel: 'M' })
+      .then((url) => {
+        if (!cancelled) qrDataUrl.value = url
+      })
+      .catch(() => {
+        if (!cancelled) qrDataUrl.value = ''
+      })
+    return () => {
+      cancelled = true
+    }
+  },
+  { immediate: true },
+)
 
 const faqs = [
   {
@@ -242,10 +267,6 @@ function closeBuy() {
   copied.value = false
   if (copiedTimer) window.clearTimeout(copiedTimer)
   if (route.query.order) void router.replace({ path: '/pricing' })
-}
-
-function qrSrc(value: string) {
-  return `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(value)}`
 }
 
 function startPoll(orderNo: string, queryToken: string) {
@@ -488,7 +509,7 @@ function priceText(plan: AdminPlan) {
           <h3>{{ pending.payType === 'alipay' ? '支付宝' : '微信' }}支付</h3>
           <p>订单 {{ pending.orderNo }} · {{ pending.planName }}。支付完成后会自动显示激活码。</p>
           <div v-if="pending.qrcode" class="pay-qr">
-            <img :src="qrSrc(pending.qrcode)" alt="支付二维码" />
+            <img v-if="qrDataUrl" :src="qrDataUrl" alt="支付二维码" />
             <small>请使用{{ pending.payType === 'alipay' ? '支付宝' : '微信' }}扫码</small>
           </div>
           <div class="buy-actions">

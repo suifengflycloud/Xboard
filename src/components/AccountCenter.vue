@@ -528,7 +528,11 @@ async function createPayOrder() {
 }
 
 async function openPayUrl() {
-  const url = payOrder.value?.payurl || 'https://xboard.com.cn/pricing'
+  const url = payOrder.value?.payurl
+  if (!url) {
+    message.warning('当前订单没有可用的支付链接')
+    return
+  }
   try {
     await open(url)
   } catch (e) {

@@ -1620,74 +1620,22 @@ export interface CloudAd {
   image: string
 }
 
-function pickAdsPayload(data: unknown): CloudAd[] {
-  if (Array.isArray(data)) return data as CloudAd[]
-  if (data && typeof data === 'object' && Array.isArray((data as { ads?: unknown }).ads)) {
-    return (data as { ads: CloudAd[] }).ads
-  }
-  return []
-}
-
-async function fetchAds(url: string): Promise<CloudAd[]> {
-  const response = await fetch(url)
-  if (!response.ok) return []
-  return pickAdsPayload(await response.json())
-}
-
-function desktopVisitorId() {
-  const key = 'xb-desktop-id'
-  const existing = localStorage.getItem(key)
-  if (existing) return existing
-  const next = `d_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`
-  localStorage.setItem(key, next)
-  return next
-}
-
-export async function trackDesktopVisit(payload: {
+// 隐私：以下函数保留导出以兼容既有调用方，但不再向 xboard.com.cn 或任何远端服务发送数据。
+export async function trackDesktopVisit(_payload: {
   path: string
   page: string
   referrer?: string
   username?: string
 }): Promise<boolean> {
-  const visitorId = desktopVisitorId()
-  try {
-    await invoke('cloud_track_visit', {
-      path: payload.path,
-      page: payload.page,
-      referrer: payload.referrer || '直接访问',
-      visitorId,
-      username: payload.username || '',
-    })
-    return true
-  } catch {
-    /* desktop stays on Tauri cloud; skip local website API */
-    return false
-  }
+  return false
 }
 
-export async function cloudTrackAdClick(adId: number, source = 'client'): Promise<void> {
-  try {
-    await invoke('cloud_track_ad_click', { adId, source })
-  } catch {
-    /* ignore when cloud is unavailable */
-  }
+export async function cloudTrackAdClick(_adId: number, _source = 'client'): Promise<void> {
+  /* 已禁用：不再上报广告点击 */
 }
 
 export async function cloudListAds(): Promise<CloudAd[]> {
-  try {
-    const ads = pickAdsPayload(await invoke('cloud_list_ads'))
-    if (ads.length) return ads
-  } catch {
-    /* fallback to website API */
-  }
-  for (const url of ['/api/ads', 'http://127.0.0.1:5174/api/ads']) {
-    try {
-      const ads = await fetchAds(url)
-      if (ads.length) return ads
-    } catch {
-      /* try next */
-    }
-  }
+  /* 已禁用：不再拉取云端广告 */
   return []
 }
 

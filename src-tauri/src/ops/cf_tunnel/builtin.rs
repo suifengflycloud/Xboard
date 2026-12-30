@@ -54,11 +54,13 @@ pub async fn list_domain_options() -> Result<Vec<DomainOption>, String> {
 }
 
 pub async fn load_credentials(id: Option<u64>) -> Result<CloudflareCredentials, String> {
+    // 安全：穿透凭据（含 Cloudflare API Token）只允许已登录用户获取，避免匿名泄露。
+    let token = crate::account::stored_cloud_token()?;
     let path = match id {
         Some(v) => format!("/api/cloud/tunnel/credentials?id={v}"),
         None => "/api/cloud/tunnel/credentials".to_string(),
     };
-    let creds: RemoteCreds = request_json(Method::GET, &path, None, None)
+    let creds: RemoteCreds = request_json(Method::GET, &path, Some(&token), None)
         .await
         .map_err(|_| "穿透服务暂不可用，请稍后重试".to_string())?;
     Ok(CloudflareCredentials {

@@ -87,7 +87,16 @@ export function extractClientIp(
   return 'unknown'
 }
 
-const DEFAULT_ORIGINS = ['https://xboard.com.cn', 'https://www.xboard.com.cn']
+// 生产构建由 esbuild 注入 __XB_PRODUCTION__=true；开发（Vite 中间件）下未定义。
+declare const __XB_PRODUCTION__: boolean | undefined
+
+function isProductionBuild(): boolean {
+  return typeof __XB_PRODUCTION__ !== 'undefined' && __XB_PRODUCTION__ === true
+}
+
+const TAURI_ORIGINS = ['tauri://localhost', 'http://tauri.localhost', 'https://tauri.localhost']
+// 不再默认放行任何外部站点；跨域来源必须通过 XB_CORS_ORIGINS 显式配置。
+const DEFAULT_ORIGINS: string[] = []
 
 function configuredOrigins(): string[] {
   const raw = (process.env.XB_CORS_ORIGINS || '').trim()
@@ -101,12 +110,9 @@ function configuredOrigins(): string[] {
 export function resolveCorsOrigin(originHeader: string | string[] | undefined): string {
   const origin = (Array.isArray(originHeader) ? originHeader[0] : originHeader || '').trim().replace(/\/$/, '')
   if (!origin) return ''
-  if (
-    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin) ||
-    origin === 'tauri://localhost' ||
-    origin === 'http://tauri.localhost' ||
-    origin === 'https://tauri.localhost'
-  ) {
+  if (TAURI_ORIGINS.includes(origin)) return origin
+  // 仅开发环境放行任意 localhost 端口；生产环境必须显式配置 XB_CORS_ORIGINS。
+  if (!isProductionBuild() && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
     return origin
   }
   if (configuredOrigins().includes(origin)) return origin

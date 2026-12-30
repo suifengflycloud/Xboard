@@ -1393,6 +1393,7 @@ pub async fn soft_install(
     } else {
         app_install_dir(&soft_id, &version)
     };
+    ensure_fresh_install_credentials(&soft_id, &install_dir);
     let cache = cache_dir();
     fs::create_dir_all(&cache).map_err(|e| format!("创建缓存目录失败: {e}"))?;
 
@@ -1436,7 +1437,10 @@ pub async fn soft_install(
     if let Some(m) = custom_mirror {
         candidates.insert(0, ("自定义镜像", m));
     }
-    candidates.retain(|(_, u)| platform::current().accepts(u));
+    candidates.retain(|(_, u)| platform::current().accepts(u) && is_https_download_url(u));
+    if candidates.is_empty() {
+        return Err(format!("{} {} 没有可用的 HTTPS 下载地址，已中止安装", def.name, version));
+    }
     emit_progress(
         &app,
         SoftInstallProgress {
@@ -1732,6 +1736,29 @@ pub async fn soft_install(
         fs::rename(&tmp_file, &final_file).map_err(|e| format!("保存下载文件失败: {e}"))?;
     }
 
+    // 安全：如果管理员在 %LOCALAPPDATA%/x-board/soft_hashes.json 中固定了该安装包的 SHA-256，
+    // 下载完成后（含缓存命中）必须校验通过才允许解压安装。
+    if let Some(expected) = pinned_sha256(&soft_id, &version) {
+        let actual = sha256_file(&final_file)?;
+        if !actual.eq_ignore_ascii_case(&expected) {
+            let _ = fs::remove_file(&final_file);
+            let msg = format!("安装包 SHA-256 校验失败，已中止安装（期望 {expected}，实际 {actual}）");
+            emit_progress(
+                &app,
+                SoftInstallProgress {
+                    soft_id: soft_id.clone(),
+                    version: version.clone(),
+                    stage: "error".into(),
+                    percent: 0,
+                    done: true,
+                    success: false,
+                    message: msg.clone(),
+                },
+            );
+            return Err(msg);
+        }
+    }
+
     emit_progress(
         &app,
         SoftInstallProgress {
@@ -1935,6 +1962,65 @@ pub(super) fn soft_uninstall_sync(soft_id: String, version: String) -> Result<()
     Ok(())
 }
 
+
+/// 仅允许 HTTPS 下载源，避免明文 HTTP 被中间人替换安装包。
+fn is_https_download_url(url: &str) -> bool {
+    url.trim().to_ascii_lowercase().starts_with("https://")
+}
+
+/// 可选完整性固定：读取 `%LOCALAPPDATA%/x-board/soft_hashes.json`，按 `{id}@{version}` 匹配 SHA-256。
+/// 示例：`{"mysql@8.0.40": "64 位十六进制"}`。未配置时保持原有流程。
+fn pinned_sha256(soft_id: &str, version: &str) -> Option<String> {
+    let path = crate::settings::app_data_dir().join("soft_hashes.json");
+    let raw = fs::read_to_string(path).ok()?;
+    let map: std::collections::HashMap<String, String> = serde_json::from_str(&raw).ok()?;
+    let hash = map.get(&format!("{soft_id}@{version}"))?.trim().to_ascii_lowercase();
+    (hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())).then_some(hash)
+}
+
+fn sha256_file(path: &std::path::Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = fs::File::open(path).map_err(|e| format!("打开安装包失败: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| format!("读取安装包失败: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// 对内置弱口令的对象存储（MinIO / RustFS）在全新安装时生成随机管理密码并持久化，
+/// 避免使用 minioadmin123 之类的固定口令；已存在的安装目录保持原配置不动。
+fn ensure_fresh_install_credentials(soft_id: &str, install_dir: &std::path::Path) {
+    if !matches!(soft_id, "minio" | "rustfs") {
+        return;
+    }
+    if get_setting(&format!("soft_pass_{soft_id}"))
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false)
+    {
+        return;
+    }
+    if install_dir.exists()
+        && fs::read_dir(install_dir)
+            .map(|mut it| it.next().is_some())
+            .unwrap_or(false)
+    {
+        return;
+    }
+    let raw = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let generated: String = raw.chars().take(24).collect();
+    let _ = set_setting(&format!("soft_pass_{soft_id}"), &generated);
+}
 
 #[cfg(test)]
 mod platform_install_tests {

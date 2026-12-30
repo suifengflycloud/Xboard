@@ -4,9 +4,10 @@ use serde_json::Value;
 use std::sync::LazyLock;
 use std::time::Duration;
 
+// 不再内置任何官方服务地址：发布版默认不联网，必须显式配置 XB_API_BASE（或自建后台）才会访问云端功能。
 const DEFAULT_API_BASE: &str = match option_env!("XB_API_BASE") {
     Some(v) if !v.is_empty() => v,
-    _ => "https://xboard.com.cn",
+    _ => "",
 };
 
 static HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
@@ -33,9 +34,29 @@ pub fn api_bases() -> Vec<String> {
     }
     if cfg!(debug_assertions) {
         vec!["http://localhost:5174".to_string()]
+    } else if DEFAULT_API_BASE.trim().is_empty() {
+        Vec::new()
     } else {
         vec![DEFAULT_API_BASE.trim_end_matches('/').to_string()]
     }
+}
+
+/// 读取当前登录账号的云端令牌（由 vault 加密保存）。未登录时返回明确错误。
+pub fn stored_cloud_token() -> Result<String, String> {
+    let token = crate::crypto::vault_get("cloud_token".to_string())?.unwrap_or_default();
+    let trimmed = token.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("请先登录账号后再使用云端功能".into());
+    }
+    Ok(trimmed)
+}
+
+fn bases_or_unconfigured() -> Result<Vec<String>, String> {
+    let bases = api_bases();
+    if bases.is_empty() {
+        return Err("未配置云端服务地址：请设置环境变量 XB_API_BASE 指向你的 Xboard 后台".into());
+    }
+    Ok(bases)
 }
 
 pub(super) fn current_device_name() -> String {
@@ -106,7 +127,7 @@ pub async fn request_json<T: DeserializeOwned>(
     token: Option<&str>,
     body: Option<Value>,
 ) -> Result<T, String> {
-    let bases = api_bases();
+    let bases = bases_or_unconfigured()?;
     let device_name_header = url_encode(&current_device_name());
     let platform = current_platform();
     let mut last_err = String::from("无法连接云端服务");

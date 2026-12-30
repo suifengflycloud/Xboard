@@ -101,12 +101,12 @@ Tauri 会在 `http://localhost:1420` 启动 Vite 并打开桌面窗口。请使�
 | 命令 | 用途 |
 | --- | --- |
 | `npm run tauri dev` | 连接本地 API（`http://localhost:5174`）运行桌面应用。 |
-| `npm run tauri pro` | 连接线上 API（`https://xboard.com.cn`）运行开发构建。操作可能影响线上数据。 |
+| `npm run tauri pro` | 连接线上 API 运行开发构建；必须显式设置 `XB_API_BASE`（不再内置官方地址），否则启动器退出。操作可能影响线上数据。 |
 | `npm run typecheck` | 检查 Vue 组件和 TypeScript。 |
 | `npm run build` | 将桌面前端构建到 `dist/`。 |
 | `node build.mjs --dry-run` | 预览打包命令，不修改文件，也不执行编译。 |
 
-设置 `XB_API_BASE` 可覆盖默认 API 端点。桌面端启动器在两种开发模式下均接受该变量。
+设置 `XB_API_BASE` 可覆盖 API 端点。发布版默认不连接任何云端服务，也不会上报访问记录或遥测数据；只有把 `XB_API_BASE` 指向你的 Xboard 后台（运行时或构建时设置）才会启用登录、同步、云笔记、更新检查等云端功能。桌面端启动器在两种开发模式下均接受该变量。
 
 ### 官网与管理后台
 

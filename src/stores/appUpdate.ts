@@ -142,7 +142,11 @@ export const useAppUpdateStore = defineStore('appUpdate', () => {
   }
 
   async function openDownloadPage() {
-    const url = latest.value?.download_url || 'https://xboard.com.cn'
+    const url = latest.value?.download_url
+    if (!url) {
+      error.value = '当前版本未提供下载地址'
+      return
+    }
     try {
       await open(url)
     } catch {

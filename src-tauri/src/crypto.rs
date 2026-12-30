@@ -21,11 +21,154 @@ fn vault_key_path() -> PathBuf {
     app_data_dir().join("vault.key")
 }
 
+const DPAPI_PREFIX: &str = "dpapi:v1:";
+
+/// Windows 上用系统 DPAPI（当前用户上下文）保护本地主密钥文件，避免密钥以明文形式落盘；
+/// 其他平台保持 Base64 文件并限制为 0600。
+#[cfg(windows)]
+mod dpapi {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct DataBlob {
+        cb_data: u32,
+        pb_data: *mut u8,
+    }
+
+    const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
+
+    #[link(name = "crypt32")]
+    unsafe extern "system" {
+        fn CryptProtectData(
+            p_data_in: *const DataBlob,
+            sz_data_descr: *const u16,
+            p_optional_entropy: *const DataBlob,
+            pv_reserved: *mut c_void,
+            p_prompt_struct: *mut c_void,
+            dw_flags: u32,
+            p_data_out: *mut DataBlob,
+        ) -> i32;
+        fn CryptUnprotectData(
+            p_data_in: *const DataBlob,
+            ppsz_data_descr: *mut *mut u16,
+            p_optional_entropy: *const DataBlob,
+            pv_reserved: *mut c_void,
+            p_prompt_struct: *mut c_void,
+            dw_flags: u32,
+            p_data_out: *mut DataBlob,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LocalFree(hmem: *mut c_void) -> *mut c_void;
+    }
+
+    fn data_blob(bytes: &[u8]) -> DataBlob {
+        DataBlob {
+            cb_data: bytes.len() as u32,
+            pb_data: bytes.as_ptr() as *mut u8,
+        }
+    }
+
+    fn take_output(out: DataBlob) -> Vec<u8> {
+        if out.pb_data.is_null() || out.cb_data == 0 {
+            return Vec::new();
+        }
+        let result = unsafe { std::slice::from_raw_parts(out.pb_data, out.cb_data as usize) }.to_vec();
+        unsafe {
+            LocalFree(out.pb_data as *mut c_void);
+        }
+        result
+    }
+
+    pub fn protect(plain: &[u8]) -> Result<Vec<u8>, String> {
+        let input = data_blob(plain);
+        let mut out = DataBlob {
+            cb_data: 0,
+            pb_data: std::ptr::null_mut(),
+        };
+        let ok = unsafe {
+            CryptProtectData(
+                &input,
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out,
+            )
+        };
+        if ok == 0 {
+            return Err("DPAPI 加密本地密钥失败".into());
+        }
+        Ok(take_output(out))
+    }
+
+    pub fn unprotect(cipher: &[u8]) -> Result<Vec<u8>, String> {
+        let input = data_blob(cipher);
+        let mut out = DataBlob {
+            cb_data: 0,
+            pb_data: std::ptr::null_mut(),
+        };
+        let ok = unsafe {
+            CryptUnprotectData(
+                &input,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out,
+            )
+        };
+        if ok == 0 {
+            return Err("DPAPI 解密本地密钥失败（密钥文件可能不属于当前 Windows 用户或已损坏）".into());
+        }
+        Ok(take_output(out))
+    }
+}
+
+fn encode_local_key_bytes(bytes: &[u8]) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        Ok(format!("{DPAPI_PREFIX}{}", B64.encode(dpapi::protect(bytes)?)))
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(B64.encode(bytes))
+    }
+}
+
 fn read_local_key_file(path: &PathBuf) -> Result<[u8; 32], String> {
     let raw = fs::read_to_string(path).map_err(|e| format!("读取本地密钥失败: {e}"))?;
-    let decoded = B64
-        .decode(raw.trim())
-        .map_err(|e| format!("解析本地密钥失败: {e}"))?;
+    let trimmed = raw.trim();
+    let decoded = if let Some(encoded) = trimmed.strip_prefix(DPAPI_PREFIX) {
+        #[cfg(windows)]
+        {
+            let cipher = B64
+                .decode(encoded)
+                .map_err(|e| format!("解析本地密钥失败: {e}"))?;
+            dpapi::unprotect(&cipher)?
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = encoded;
+            return Err("该密钥文件由 Windows DPAPI 保护，无法在当前系统读取".into());
+        }
+    } else {
+        let plain = B64
+            .decode(trimmed)
+            .map_err(|e| format!("解析本地密钥失败: {e}"))?;
+        // 兼容旧版明文 Base64 密钥：读取成功后在 Windows 上自动迁移为 DPAPI 保护格式。
+        #[cfg(windows)]
+        if plain.len() == 32 {
+            if let Ok(wrapped) = encode_local_key_bytes(&plain) {
+                let _ = fs::write(path, wrapped.as_bytes());
+            }
+        }
+        plain
+    };
     if decoded.len() != 32 {
         return Err("本地密钥长度异常".into());
     }
@@ -49,7 +192,7 @@ fn load_or_create_local_key() -> Result<[u8; 32], String> {
         let mut arr = [0u8; 32];
         RNG.fill(&mut arr)
             .map_err(|_| "生成本地随机密钥失败".to_string())?;
-        let encoded = B64.encode(arr);
+        let encoded = encode_local_key_bytes(&arr)?;
         match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
