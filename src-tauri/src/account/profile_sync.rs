@@ -1,21 +1,18 @@
-use super::client::request_json;
 use super::profiles::{current_owner, load_owned, save_owned, ConnectionProfile as Profile};
-use crate::{
-    crypto::{local_decrypt, local_encrypt, seal, sync_key, unseal},
-    settings::{get_setting, open_app_db},
-};
-use reqwest::Method;
+use crate::{crypto::{seal, unseal}, settings::open_app_db};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
-type Profiles = BTreeMap<String, Profile>;
+pub(crate) type Profiles = BTreeMap<String, Profile>;
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[derive(Deserialize)]
 struct Snapshot {
+    #[allow(dead_code)]
     owner: String,
+    #[allow(dead_code)]
+    #[serde(default)]
     revision: String,
     marker: Option<String>,
     profiles: Vec<Profile>,
@@ -97,119 +94,122 @@ fn decode(key: &[u8; 32], wire: Profile) -> Result<Profile, String> {
     Ok(p)
 }
 
-#[tauri::command]
-pub async fn sync_profiles(
-    token: String,
-    owner: String,
-    passphrase: Option<String>,
-) -> Result<usize, String> {
+fn strip_conflict(err: String) -> String {
+    err.strip_prefix("CONFLICT: ")
+        .map(|s| s.to_string())
+        .unwrap_or(err)
+}
+
+/// 通过 GitHub 私有仓库同步连接配置（端到端加密：每一条连接的完整信息都加密后上传）。
+/// 返回 (连接数量, 合并后的快照)；调用方负责保存新的本地基线。
+pub(crate) async fn sync_profiles_github(
+    token: &str,
+    repo: &str,
+    branch: &str,
+    dir: &str,
+    key: &[u8; 32],
+    base: &Profiles,
+) -> Result<(usize, Profiles), String> {
     let _guard = SERIAL.lock().await;
-    if owner != current_owner() || owner == "local" {
-        return Err("请先登录当前账号".into());
-    }
-    let key_slot = format!("sync:v2:key:{owner}");
-    let base_slot = format!("sync:v2:base:{owner}");
-    let key: [u8; 32] = if let Some(secret) = passphrase {
-        if secret.trim().chars().count() < 12 {
-            return Err("同步口令至少 12 位".into());
-        }
-        let id = owner.clone();
-        tokio::task::spawn_blocking(move || sync_key(&id, &secret))
-            .await
-            .map_err(|e| e.to_string())?
-    } else {
-        let wrapped = get_setting(&key_slot)
-            .ok_or("连接仅保存在本机，请在账号中心的数据模式中设置同步口令")?;
-        serde_json::from_str(&local_decrypt(&wrapped)?).map_err(|e| e.to_string())?
-    };
-    let base: Profiles = match get_setting(&base_slot) {
-        Some(v) => serde_json::from_str(&local_decrypt(&v)?).map_err(|e| e.to_string())?,
-        None => Profiles::new(),
-    };
+    let owner = current_owner();
     let before = local(&open_app_db()?, &owner)?;
-    let snapshot: Snapshot =
-        request_json(Method::GET, "/api/cloud/sync/pull?v=2", Some(&token), None).await?;
-    if snapshot.owner != owner {
-        return Err("同步账号不一致".into());
-    }
-    let mut marker: Marker = match &snapshot.marker {
-        Some(m) => serde_json::from_str(&unseal(&key, m)?).map_err(|e| e.to_string())?,
-        None if !base.is_empty() => return Err("服务器缺少同步版本，已停止同步".into()),
-        None => Marker::default(),
-    };
-    let mut remote = Profiles::new();
-    for wire in snapshot.profiles {
-        let p = if snapshot.marker.is_some() {
-            decode(&key, wire)?
-        } else {
-            wire
+    let path = format!("{}/profiles.json", dir.trim_matches('/'));
+    let mut attempts = 0u8;
+    loop {
+        attempts += 1;
+        let remote_file = crate::github_sync::gh_get_text(token, repo, branch, &path).await?;
+        let (remote_file, sha) = match remote_file {
+            Some((text, sha)) => (Some(text), Some(sha)),
+            None => (None, None),
         };
-        if remote.insert(p.id.clone(), p).is_some() {
-            return Err("云端连接 ID 重复".into());
+        let snapshot: Option<Snapshot> = match remote_file {
+            Some(text) => Some(
+                serde_json::from_str::<Snapshot>(&text)
+                    .map_err(|e| format!("远端连接快照解析失败: {e}"))?,
+            ),
+            None => None,
+        };
+        let has_marker = snapshot.as_ref().is_some_and(|s| s.marker.is_some());
+        let mut marker: Marker = match snapshot.as_ref().and_then(|s| s.marker.clone()) {
+            Some(m) => serde_json::from_str(&unseal(key, &m)?).map_err(|e| e.to_string())?,
+            None if !base.is_empty() => return Err("远端同步版本缺失，已停止同步".into()),
+            None => Marker::default(),
+        };
+        let mut remote = Profiles::new();
+        if let Some(ref snap) = snapshot {
+            for wire in &snap.profiles {
+                let p = if has_marker {
+                    decode(key, wire.clone())?
+                } else {
+                    wire.clone()
+                };
+                if remote.insert(p.id.clone(), p).is_some() {
+                    return Err("远端连接 ID 重复".into());
+                }
+            }
+            if has_marker && marker.ids != remote.keys().cloned().collect() {
+                return Err("远端连接列表不完整，同步已停止".into());
+            }
         }
-    }
-    if snapshot.marker.is_some() && marker.ids != remote.keys().cloned().collect() {
-        return Err("云端连接列表不完整，同步已停止".into());
-    }
-    let merged = merge(&base, &before, &remote, &mut marker.deleted)?;
-    if owner != current_owner() || local(&open_app_db()?, &owner)? != before {
-        return Err("本地连接已变动，请重试".into());
-    }
-    if merged != remote || snapshot.marker.is_none() {
-        marker.ids = merged.keys().cloned().collect();
-        let encrypted = seal(
-            &key,
-            &serde_json::to_string(&marker).map_err(|e| e.to_string())?,
-        )?;
-        let profiles = merged
-            .values()
-            .map(|p| encode(&key, p))
-            .collect::<Result<Vec<_>, _>>()?;
-        let payload = json!({"owner":owner,"revision":snapshot.revision,"marker":encrypted,"profiles":profiles});
-        let response: serde_json::Value = request_json(
-            Method::POST,
-            "/api/cloud/sync/push?v=2",
-            Some(&token),
-            Some(payload),
-        )
-        .await?;
-        if response["count"].as_u64() != Some(merged.len() as u64) {
-            return Err("同步条数不符，请重新同步".into());
+        let merged = merge(base, &before, &remote, &mut marker.deleted)?;
+        let need_push = snapshot.is_none() || !has_marker || merged != remote;
+        if need_push {
+            marker.ids = merged.keys().cloned().collect();
+            let encrypted = seal(
+                key,
+                &serde_json::to_string(&marker).map_err(|e| e.to_string())?,
+            )?;
+            let profiles = merged
+                .values()
+                .map(|p| encode(key, p))
+                .collect::<Result<Vec<_>, _>>()?;
+            let payload = serde_json::json!({
+                "owner": "github",
+                "revision": "",
+                "marker": encrypted,
+                "profiles": profiles,
+            });
+            let body = serde_json::to_vec_pretty(&payload).map_err(|e| e.to_string())?;
+            match crate::github_sync::gh_put_file(
+                token,
+                repo,
+                branch,
+                &path,
+                &body,
+                sha.as_deref(),
+                "xboard: sync profiles",
+            )
+            .await
+            {
+                Ok(()) => {}
+                Err(e) if e.starts_with("CONFLICT") && attempts < 2 => continue,
+                Err(e) => return Err(strip_conflict(e)),
+            }
         }
-    }
-    let mut conn = open_app_db()?;
-    let tx = conn
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(|e| e.to_string())?;
-    if owner != current_owner() || local(&tx, &owner)? != before {
-        return Err("本地连接已变动，请重试".into());
-    }
-    for id in before.keys().filter(|id| !merged.contains_key(*id)) {
-        tx.execute(
-            "DELETE FROM connection_profiles WHERE owner_id=? AND id=?",
-            params![owner, id],
-        )
-        .map_err(|e| e.to_string())?;
-    }
-    for p in merged.values() {
-        if before.get(&p.id) != Some(p) {
-            save_owned(&tx, p, &owner)?;
+
+        let mut conn = open_app_db()?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        if local(&tx, &owner)? != before {
+            return Err("本地连接已变动，请重试".into());
         }
+        for id in before.keys().filter(|id| !merged.contains_key(*id)) {
+            tx.execute(
+                "DELETE FROM connection_profiles WHERE owner_id=? AND id=?",
+                params![owner, id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        for p in merged.values() {
+            if before.get(&p.id) != Some(p) {
+                save_owned(&tx, p, &owner)?;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        crate::settings::invalidate_settings_cache();
+        return Ok((merged.len(), merged));
     }
-    for (slot, value) in [
-        (key_slot, serde_json::to_string(&key)),
-        (base_slot, serde_json::to_string(&merged)),
-    ] {
-        let wrapped = local_encrypt(&value.map_err(|e| e.to_string())?)?;
-        tx.execute(
-            "INSERT OR REPLACE INTO app_settings(key,value) VALUES (?,?)",
-            params![slot, wrapped],
-        )
-        .map_err(|e| e.to_string())?;
-    }
-    tx.commit().map_err(|e| e.to_string())?;
-    crate::settings::invalidate_settings_cache();
-    Ok(merged.len())
 }
 
 #[cfg(test)]

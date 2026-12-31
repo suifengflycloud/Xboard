@@ -4,7 +4,7 @@ import App from './App.vue'
 import router from './router'
 import { useSettingsStore } from '@/stores/settings'
 import { useSessionsStore } from '@/stores/sessions'
-import { useCloudStore } from '@/stores/cloud'
+import { useGithubStore } from '@/stores/github'
 import './styles/global.css'
 import './styles/workspace.css'
 
@@ -26,7 +26,7 @@ try {
 void useSettingsStore(pinia).init()
 void useSessionsStore(pinia).init()
 window.setTimeout(() => {
-  void useCloudStore(pinia).restore()
-}, 1200)
+  void useGithubStore(pinia).init()
+}, 600)
 
 app.mount('#app')

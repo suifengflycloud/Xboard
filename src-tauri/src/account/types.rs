@@ -1,40 +1,6 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CloudUser {
-    pub id: i64,
-    pub username: String,
-    pub nickname: Option<String>,
-    pub token: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CloudDevice {
-    pub id: String,
-    pub name: String,
-    pub platform: String,
-    pub last_seen: Option<String>,
-    pub current: bool,
-    #[serde(default)]
-    pub ip: Option<String>,
-    #[serde(default)]
-    pub location: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CloudLoginLog {
-    pub id: i64,
-    pub action: String,
-    pub device_name: String,
-    pub platform: String,
-    #[serde(default)]
-    pub ip: Option<String>,
-    #[serde(default)]
-    pub location: Option<String>,
-    pub created_at: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub struct CloudRelease {
     pub id: i64,
@@ -52,7 +18,7 @@ pub struct CloudRelease {
     pub local_download_url: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CloudNote {
     pub id: String,
     pub title: String,

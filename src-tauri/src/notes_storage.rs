@@ -66,10 +66,9 @@ pub fn notes_set_dir(path: Option<String>) -> Result<String, String> {
     Ok(dir.to_string_lossy().to_string())
 }
 
-/// 读取指定归属（未登录为 local，登录后为账号 ID）的本地笔记文件；文件不存在返回空列表
-#[tauri::command]
-pub fn notes_load_local(owner: String) -> Result<Vec<CloudNote>, String> {
-    let file = notes_file(&owner);
+/// 读取指定归属的本地笔记文件；文件不存在返回空列表
+pub(crate) fn read_notes(owner: &str) -> Result<Vec<CloudNote>, String> {
+    let file = notes_file(owner);
     if !file.is_file() {
         return Ok(Vec::new());
     }
@@ -81,19 +80,28 @@ pub fn notes_load_local(owner: String) -> Result<Vec<CloudNote>, String> {
 }
 
 /// 把笔记写入本地文件（先写临时文件再替换，避免写入中途损坏）
-#[tauri::command]
-pub fn notes_save_local(owner: String, notes: Vec<CloudNote>) -> Result<(), String> {
+pub(crate) fn write_notes(owner: &str, notes: &[CloudNote]) -> Result<(), String> {
     let dir = notes_dir();
     fs::create_dir_all(&dir).map_err(|e| format!("创建笔记目录失败: {e}"))?;
-    let file = notes_file(&owner);
+    let file = notes_file(owner);
     let tmp = file.with_extension("json.tmp");
-    let body = serde_json::to_string(&notes).map_err(|e| format!("序列化笔记失败: {e}"))?;
+    let body = serde_json::to_string(notes).map_err(|e| format!("序列化笔记失败: {e}"))?;
     fs::write(&tmp, body).map_err(|e| format!("写入笔记失败: {e}"))?;
     if file.exists() {
         let _ = fs::remove_file(&file);
     }
     fs::rename(&tmp, &file).map_err(|e| format!("保存笔记失败: {e}"))?;
     Ok(())
+}
+
+#[tauri::command]
+pub fn notes_load_local(owner: String) -> Result<Vec<CloudNote>, String> {
+    read_notes(&owner)
+}
+
+#[tauri::command]
+pub fn notes_save_local(owner: String, notes: Vec<CloudNote>) -> Result<(), String> {
+    write_notes(&owner, &notes)
 }
 
 /// 当前笔记文件路径（供展示）

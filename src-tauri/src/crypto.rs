@@ -303,6 +303,49 @@ pub(crate) fn unseal(key: &[u8; 32], value: &str) -> Result<String, String> {
     aes_gcm_decrypt(key, "e2ee:v2:", value)
 }
 
+/// 二进制数据的端到端加密（用于图床图片同步）：格式为 [12 字节 nonce][密文 + 16 字节 tag]
+pub(crate) fn seal_bytes(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, String> {
+    let mut nonce_bytes = [0u8; NONCE_LEN];
+    RNG.fill(&mut nonce_bytes)
+        .map_err(|_| "生成随机 Nonce 失败".to_string())?;
+    let unbound = UnboundKey::new(&AES_256_GCM, key)
+        .map_err(|_| "初始化加密密钥失败".to_string())?;
+    let aead = LessSafeKey::new(unbound);
+    let mut in_out = data.to_vec();
+    aead.seal_in_place_append_tag(
+        Nonce::assume_unique_for_key(nonce_bytes),
+        Aad::empty(),
+        &mut in_out,
+    )
+    .map_err(|_| "数据加密失败".to_string())?;
+    let mut out = Vec::with_capacity(NONCE_LEN + in_out.len());
+    out.extend_from_slice(&nonce_bytes);
+    out.extend_from_slice(&in_out);
+    Ok(out)
+}
+
+/// 解密 seal_bytes 生成的二进制密文
+pub(crate) fn unseal_bytes(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, String> {
+    if data.len() <= NONCE_LEN {
+        return Err("密文数据不完整".into());
+    }
+    let nonce_bytes: [u8; NONCE_LEN] = data[..NONCE_LEN]
+        .try_into()
+        .map_err(|_| "Nonce 长度无效".to_string())?;
+    let mut ct = data[NONCE_LEN..].to_vec();
+    let unbound = UnboundKey::new(&AES_256_GCM, key)
+        .map_err(|_| "初始化解密密钥失败".to_string())?;
+    let aead = LessSafeKey::new(unbound);
+    let plain = aead
+        .open_in_place(
+            Nonce::assume_unique_for_key(nonce_bytes),
+            Aad::empty(),
+            &mut ct,
+        )
+        .map_err(|_| "数据解密失败（密钥不匹配或数据被篡改）".to_string())?;
+    Ok(plain.to_vec())
+}
+
 fn vault_db_key(key: &str) -> Result<String, String> {
     let trimmed = key.trim();
     if trimmed.is_empty()

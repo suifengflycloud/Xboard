@@ -32,23 +32,11 @@ pub fn api_bases() -> Vec<String> {
             return vec![trimmed];
         }
     }
-    if cfg!(debug_assertions) {
-        vec!["http://localhost:5174".to_string()]
-    } else if DEFAULT_API_BASE.trim().is_empty() {
+    if DEFAULT_API_BASE.trim().is_empty() {
         Vec::new()
     } else {
         vec![DEFAULT_API_BASE.trim_end_matches('/').to_string()]
     }
-}
-
-/// 读取当前登录账号的云端令牌（由 vault 加密保存）。未登录时返回明确错误。
-pub fn stored_cloud_token() -> Result<String, String> {
-    let token = crate::crypto::vault_get("cloud_token".to_string())?.unwrap_or_default();
-    let trimmed = token.trim().to_string();
-    if trimmed.is_empty() {
-        return Err("请先登录账号后再使用云端功能".into());
-    }
-    Ok(trimmed)
 }
 
 fn bases_or_unconfigured() -> Result<Vec<String>, String> {

@@ -58,43 +58,6 @@ pub(crate) fn current_owner() -> String {
     }
 }
 
-fn seed_defaults(conn: &rusqlite::Connection) -> Result<(), String> {
-    let count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM connection_profiles", [], |r| r.get(0))
-        .map_err(|e| format!("查询连接配置失败: {e}"))?;
-    if count > 0 {
-        return Ok(());
-    }
-    let defaults = [
-        ConnectionProfile {
-            id: Uuid::new_v4().to_string(),
-            profile_type: "mysql".into(),
-            name: "本地 MySQL".into(),
-            host: "127.0.0.1".into(),
-            port: 3306,
-            username: "root".into(),
-            password: "root".into(),
-            database: None,
-            redis_db: None,
-        },
-        ConnectionProfile {
-            id: Uuid::new_v4().to_string(),
-            profile_type: "redis".into(),
-            name: "本地 Redis".into(),
-            host: "127.0.0.1".into(),
-            port: 6379,
-            username: String::new(),
-            password: String::new(),
-            database: None,
-            redis_db: Some(0),
-        },
-    ];
-    for p in defaults {
-        upsert_profile(conn, &p)?;
-    }
-    Ok(())
-}
-
 fn upsert_profile(conn: &rusqlite::Connection, p: &ConnectionProfile) -> Result<(), String> {
     save_owned(conn, p, &current_owner())
 }
@@ -182,51 +145,6 @@ pub(crate) fn load_owned(conn: &rusqlite::Connection, owner: &str) -> Result<Pro
 pub fn load_profiles() -> Result<ProfilesBundle, String> {
     let owner = current_owner();
     let conn = open_app_db()?;
-    load_owned(&conn, &owner)
-}
-
-#[tauri::command]
-pub fn profiles_set_owner(owner_id: String) -> Result<ProfilesBundle, String> {
-    let raw = owner_id.trim();
-    let owner = if raw.is_empty() {
-        LOCAL_OWNER.to_string()
-    } else {
-        raw.to_string()
-    };
-    *OWNER.lock() = owner.clone();
-    let conn = open_app_db()?;
-    if owner == LOCAL_OWNER {
-        return load_owned(&conn, &owner);
-    }
-    let mine: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM connection_profiles WHERE owner_id = ?1",
-            [&owner],
-            |r| r.get(0),
-        )
-        .map_err(|e| format!("查询连接配置失败: {e}"))?;
-    if mine == 0 {
-        conn.execute(
-            "UPDATE connection_profiles SET owner_id = ?1 WHERE owner_id = ''",
-            [&owner],
-        )
-        .map_err(|e| format!("归集连接失败: {e}"))?;
-    }
-    let still: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM connection_profiles WHERE owner_id = ?1",
-            [&owner],
-            |r| r.get(0),
-        )
-        .map_err(|e| format!("查询连接配置失败: {e}"))?;
-    if still == 0 {
-        seed_defaults(&conn)?;
-        conn.execute(
-            "UPDATE connection_profiles SET owner_id = ?1 WHERE owner_id = ''",
-            [&owner],
-        )
-        .map_err(|e| format!("归集连接失败: {e}"))?;
-    }
     load_owned(&conn, &owner)
 }
 

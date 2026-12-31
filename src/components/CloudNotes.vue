@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch, type VNode } from 'vue'
+import { computed, defineAsyncComponent, onActivated, onDeactivated, onMounted, onUnmounted, ref, type VNode } from 'vue'
 import {
   AddOutline,
   ChevronBackOutline,
@@ -22,14 +22,13 @@ import {
   TrashOutline,
 } from '@vicons/ionicons5'
 import { NButton, NIcon, NInput, NModal, useDialog, useMessage, type DropdownOption } from 'naive-ui'
-import { aiChat, cloudNotesPull, cloudNotesPush, cloudUploadImage, notesGetDir, notesGetFile, notesLoadLocal, notesSaveLocal, notesSetDir, pickFolder, type CloudNote } from '@/api'
+import { aiChat, cloudUploadImage, notesGetDir, notesGetFile, notesLoadLocal, notesSaveLocal, notesSetDir, pickFolder, type CloudNote } from '@/api'
 import { menuIcon } from '@/components/icons/lucideIcons'
 const BoardCanvas = defineAsyncComponent(() => import('@/components/BoardCanvas.vue'))
 const FlowChart = defineAsyncComponent(() => import('@/components/FlowChart.vue'))
 const MindMap = defineAsyncComponent(() => import('@/components/MindMap.vue'))
 const SheetGrid = defineAsyncComponent(() => import('@/components/SheetGrid.vue'))
 const RichNote = defineAsyncComponent(() => import('@/components/RichNote.vue'))
-import { useCloudStore } from '@/stores/cloud'
 
 type NoteKind = CloudNote['kind']
 
@@ -43,14 +42,11 @@ const CREATE_KINDS: { kind: NoteKind; label: string; color: string; icon: object
   { kind: 'board', label: '白板', color: '#7c6cf0', icon: ColorPaletteOutline },
 ]
 
-const cloud = useCloudStore()
 const message = useMessage()
 const notes = ref<CloudNote[]>([])
 const activeId = ref('')
 const query = ref('')
 const preview = ref(false)
-const syncing = ref(false)
-const syncText = ref('仅保存在本机')
 const confirmDelete = ref(false)
 const createOpen = ref(false)
 const draftKind = ref<NoteKind>('doc')
@@ -64,11 +60,9 @@ const imageInput = ref<HTMLInputElement | null>(null)
 const bodyRef = ref<HTMLTextAreaElement | null>(null)
 const listWidth = ref(Number(localStorage.getItem('xb-notes-list-width')) || 240)
 const resizing = ref(false)
-const dirtyIds = new Set<string>()
 let saveTimer = 0
 
-const ownerKey = computed(() => String(cloud.user?.id || 'local'))
-const canSync = computed(() => cloud.loggedIn && cloud.dataMode === 'cloud' && Boolean(cloud.user?.token))
+const ownerKey = computed(() => 'local')
 const active = computed(() => notes.value.find((item) => item.id === activeId.value && !item.deleted && item.kind !== 'folder') || null)
 const folderTrail = computed(() => {
   const trail: CloudNote[] = []
@@ -161,61 +155,9 @@ async function saveLocal() {
   }
 }
 
-function merge(remote: CloudNote[]) {
-  const map = new Map(notes.value.map((item) => [item.id, item]))
-  for (const raw of remote) {
-    const item = normalize(raw)
-    if (!item) continue
-    const local = map.get(item.id)
-    if (!local || item.updated_ms >= local.updated_ms) map.set(item.id, item)
-  }
-  notes.value = [...map.values()]
-  void saveLocal()
-  if (!notes.value.some((item) => item.id === activeId.value && !item.deleted && item.kind !== 'folder')) {
-    activeId.value = visible.value.find((item) => item.kind !== 'folder')?.id || ''
-  }
-}
-
 function markDirty(note: CloudNote, immediate = false) {
   note.updated_ms = Date.now()
-  dirtyIds.add(note.id)
   if (immediate) void saveLocal()
-}
-
-async function pushDirty(remote?: CloudNote[]) {
-  const token = cloud.user?.token
-  if (!canSync.value || !token) return
-  if (remote) {
-    const remoteTime = new Map(remote.map((item) => [item.id, item.updated_ms]))
-    for (const item of notes.value) {
-      if ((remoteTime.get(item.id) ?? -1) < item.updated_ms) dirtyIds.add(item.id)
-    }
-  }
-  const dirty = notes.value.filter((item) => dirtyIds.has(item.id))
-  if (!dirty.length) return
-  await cloudNotesPush(token, dirty)
-  dirty.forEach((item) => dirtyIds.delete(item.id))
-}
-
-async function syncAll() {
-  if (!canSync.value || !cloud.user?.token) {
-    syncText.value = '数据仅保存在本机'
-    return
-  }
-  syncing.value = true
-  syncText.value = '正在同步'
-  try {
-    const remote = await cloudNotesPull(cloud.user.token)
-    await pushDirty(remote)
-    const latest = await cloudNotesPull(cloud.user.token)
-    merge(latest)
-    syncText.value = '已同步到云端'
-  } catch (error) {
-    syncText.value = '云端同步失败，已保存在本机'
-    message.error(error instanceof Error ? error.message : String(error))
-  } finally {
-    syncing.value = false
-  }
 }
 
 function scheduleSave(note: CloudNote | null = active.value) {
@@ -224,13 +166,6 @@ function scheduleSave(note: CloudNote | null = active.value) {
   window.clearTimeout(saveTimer)
   saveTimer = window.setTimeout(() => {
     void saveLocal()
-    void pushDirty()
-      .then(() => {
-        if (canSync.value) syncText.value = '已同步到云端'
-      })
-      .catch(() => {
-        syncText.value = '云端同步失败，已保存在本机'
-      })
   }, 500)
 }
 
@@ -277,9 +212,6 @@ function createOf(kind: NoteKind, title = '', content?: string) {
     activeId.value = note.id
   }
   markDirty(note)
-  void pushDirty().catch(() => {
-    syncText.value = '云端同步失败，已保存在本机'
-  })
 }
 
 function startResize(event: MouseEvent) {
@@ -387,9 +319,6 @@ function removeNote() {
   confirmDelete.value = false
   markDirty(note)
   activeId.value = visible.value.find((item) => item.kind !== 'folder')?.id || ''
-  void pushDirty().catch(() => {
-    syncText.value = '云端同步失败，已保存在本机'
-  })
 }
 
 const pendingFolder = ref('')
@@ -460,9 +389,6 @@ function duplicateNote(item: CloudNote) {
   notes.value.unshift(copy)
   activeId.value = copy.id
   markDirty(copy)
-  void pushDirty().catch(() => {
-    syncText.value = '云端同步失败，已保存在本机'
-  })
   message.success('已创建副本')
 }
 
@@ -498,9 +424,6 @@ function removeItemDirect(item: CloudNote) {
         if (ids.has(currentFolder.value)) {
           currentFolder.value = item.parent_id || ''
         }
-        void pushDirty().catch(() => {
-          syncText.value = '云端同步失败，已保存在本机'
-        })
         message.success('已删除文件夹')
       },
     })
@@ -518,9 +441,6 @@ function removeItemDirect(item: CloudNote) {
       if (activeId.value === item.id) {
         activeId.value = visible.value.find((n) => n.kind !== 'folder')?.id || ''
       }
-      void pushDirty().catch(() => {
-        syncText.value = '云端同步失败，已保存在本机'
-      })
       message.success('已删除')
     },
   })
@@ -603,9 +523,6 @@ function deleteFolder() {
   }
   pendingFolder.value = ''
   currentFolder.value = item.parent_id || ''
-  void pushDirty().catch(() => {
-    syncText.value = '云端同步失败，已保存在本机'
-  })
 }
 
 function insertAtCursor(text: string) {
@@ -641,8 +558,6 @@ async function insertImage(fileOrEvent: File | Event) {
     message.warning('请选择图片')
     return
   }
-  const prevSyncText = syncText.value
-  syncText.value = '正在插入图片'
   try {
     const url = await cloudUploadImage(file.name, file.type || 'application/octet-stream', await fileToBase64(file))
     const safeName = file.name.replace(/"/g, '')
@@ -651,8 +566,6 @@ async function insertImage(fileOrEvent: File | Event) {
     message.success('图片已插入')
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
-  } finally {
-    if (syncText.value === '正在插入图片') syncText.value = prevSyncText
   }
 }
 
@@ -753,23 +666,9 @@ function onKeydown(event: KeyboardEvent) {
   }
 }
 
-watch(ownerKey, async () => {
-  currentFolder.value = ''
-  await loadLocal()
-  void syncAll()
-})
-
-watch(
-  () => [cloud.loggedIn, cloud.dataMode] as const,
-  () => {
-    void syncAll()
-  },
-)
-
 onMounted(async () => {
   notesAlive = true
   await loadLocal()
-  void syncAll()
   window.addEventListener('keydown', onKeydown)
 })
 
@@ -908,9 +807,9 @@ async function resetNotesDir() {
       <header>
         <input v-model="active.title" class="title" placeholder="无标题" @input="scheduleSave()" />
         <div class="tools">
-          <span class="sync" :class="{ bad: syncText.includes('失败') }">
+          <span class="sync">
             <NIcon :size="14"><CloudDoneOutline /></NIcon>
-            {{ syncing ? '正在同步' : syncText }}
+            已保存在本机
           </span>
           <button v-if="active.kind === 'markdown'" type="button" @click="imageInput?.click()">
             <NIcon :size="15"><ImageOutline /></NIcon>

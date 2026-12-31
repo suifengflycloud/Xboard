@@ -165,7 +165,7 @@ const STATUS_HINTS: Record<string, string[]> = {
   settings: [
     '可切换主题、强调色和菜单布局',
     '在这里配置 AI 模型和 API Key',
-    '连接配置保存在本机，登录账号后可选择性加密同步',
+    '连接配置保存在本机，GitHub 登录后可选择性加密同步',
     '关闭窗口时可以选择最小化到托盘',
   ],
 }

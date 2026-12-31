@@ -22,7 +22,7 @@ We thank these sponsors and our [other partners](#partners-and-links) for suppor
 
 Xboard keeps your database connections, remote terminals, and HTTP requests in one window. When an API returns stale data, you can replay the request, inspect the cached value in Redis, compare it with the database row, and check the server logs over SSH.
 
-Connection profiles live on your device by default. You can work locally without running the web service. Account sync and AI assistance are optional.
+Connection profiles live on your device by default. Every local feature works without signing in or running any server; GitHub login with encrypted cross-device sync, and AI assistance, are optional.
 
 ## Preview
 
@@ -30,17 +30,17 @@ Click a screenshot to view the full image.
 
 | Local services | Database workspace |
 | :--- | :--- |
-| [![Service catalog with MySQL running on port 3306](./docs/images/previews/service-catalog.png)](./xboard-web/src/assets/desktop/service-catalog.png) | [![MySQL database tree and the biz_order table with columns and rows](./docs/images/previews/mysql-orders.png)](./xboard-web/src/assets/desktop/mysql-orders.png) |
+| [![Service catalog with MySQL running on port 3306](./docs/images/previews/service-catalog.png)](./docs/images/previews/service-catalog.png) | [![MySQL database tree and the biz_order table with columns and rows](./docs/images/previews/mysql-orders.png)](./docs/images/previews/mysql-orders.png) |
 | **Set up a development environment.** Choose services and versions such as Nginx, MySQL, and Redis by category. Once a service is running, inspect its port and open its configuration or logs from the card. | **Inspect order data.** Expand MySQL in the left sidebar and open the `biz_order` table. Filter records by order status, then sort or export the results by amount. |
 
 | API testing | Remote terminal |
 | :--- | :--- |
-| [![API workspace with request parameters on the left and the response on the right](./docs/images/previews/http-client.png)](./xboard-web/src/assets/desktop/http-client.png) | [![Ubuntu system load, disk, and memory usage in an SSH terminal](./docs/images/previews/ssh-session.png)](./xboard-web/src/assets/desktop/ssh-session.png) |
+| [![API workspace with request parameters on the left and the response on the right](./docs/images/previews/http-client.png)](./docs/images/previews/http-client.png) | [![Ubuntu system load, disk, and memory usage in an SSH terminal](./docs/images/previews/ssh-session.png)](./docs/images/previews/ssh-session.png) |
 | **Reproduce an API issue.** Paste a cURL command or enter a request URL, adjust parameters, headers, and the request body on the left, then inspect the response on the right. | **Check server status.** Sign in to Ubuntu over SSH to review system load, disk, and memory usage. Switch to the file view for the same host when you need to inspect configuration. |
 
 | Xboard AI assistant | Toolbox |
 | :--- | :--- |
-| [![AI assistant offering entry points to write SQL, optimize queries, and troubleshoot errors after a connection is selected](./docs/images/previews/ai-workspace.png)](./xboard-web/src/assets/desktop/ai-workspace.png) | [![AI tool categories, search box, and favorites in the toolbox](./docs/images/previews/tool-catalog.png)](./xboard-web/src/assets/desktop/tool-catalog.png) |
+| [![AI assistant offering entry points to write SQL, optimize queries, and troubleshoot errors after a connection is selected](./docs/images/previews/ai-workspace.png)](./docs/images/previews/ai-workspace.png) | [![AI tool categories, search box, and favorites in the toolbox](./docs/images/previews/tool-catalog.png)](./docs/images/previews/tool-catalog.png) |
 | **Ask questions about the current database.** Select a connection, use `@` to add relevant tables, and ask the assistant to write SQL, analyze an execution plan, or troubleshoot an error. | **Find the tools you use.** Browse AI tools by category such as writing, images, and programming, or search by name or purpose and add frequently used items to favorites. |
 
 ## Capabilities
@@ -100,30 +100,22 @@ Tauri starts Vite on `http://localhost:1420` and opens the desktop window. Use t
 
 | Command | Purpose |
 | --- | --- |
-| `npm run tauri dev` | Run the desktop app against the local API at `http://localhost:5174`. |
-| `npm run tauri pro` | Run the development build against an online API. You must set `XB_API_BASE` explicitly (no official endpoint is built in), otherwise the launcher exits. Changes can affect live data. |
+| `npm run tauri dev` | Start the desktop app in development mode (Vite + Tauri + Rust backend). |
 | `npm run typecheck` | Check Vue components and TypeScript. |
 | `npm run build` | Build the desktop frontend into `dist/`. |
 | `node build.mjs --dry-run` | Preview the packaging commands without changing files or compiling. |
+| `node build.mjs 2.3.2` | Package the Windows NSIS installer (APP/DMG on macOS). |
 
-Set `XB_API_BASE` to point the app at an API endpoint. Release builds do not contact any cloud service by default and do not report visits or telemetry; cloud features (sign-in, sync, cloud notes, update checks) only become active once `XB_API_BASE` is configured at runtime or build time. The desktop launcher accepts this variable in both development modes.
+Release builds do not contact any cloud service by default and do not report visits or telemetry. Cross-device sync only writes encrypted data to a private GitHub repository you specify, after you sign in with GitHub and click Sync. AI settings and API keys stay on your device. `XB_API_BASE` is only used for optional update/version endpoints and is skipped when unset.
 
-### Website and admin console
+### Encrypted cross-device sync (private GitHub repository)
 
-The [web project](xboard-web/) has its own dependencies and serves the public site, account APIs, release downloads, and admin console. Start it in a second terminal if you need these features locally.
+The desktop app no longer ships a website or account backend. Sign-in uses GitHub OAuth Device Flow (with Personal Access Token as a fallback), implemented entirely in the local Rust backend without any intermediary server:
 
-```sh
-cd xboard-web
-npm ci
-```
-
-Run [db/xboard.sql](db/xboard.sql) in MySQL 8 to create the default `xboard` database and tables. Copy [.env.example](xboard-web/.env.example) to `xboard-web/.env`. Configure `XB_DB_HOST`, `XB_DB_PORT`, `XB_DB_NAME`, `XB_DB_USER`, and `XB_DB_PASS`. Set `XB_ADMIN_INIT_PASS` before the first API request. The service needs permission to create and alter tables during initialization.
-
-```sh
-npm run dev
-```
-
-Open [the local website](http://localhost:5174) or [the admin console](http://localhost:5174/admin). Change the initial admin password after signing in. Keep database credentials and `XB_IMG_KEY` on the server. See the [web deployment guide](xboard-web/README.md) for production configuration.
+1. Create a **private GitHub repository** (commit a README first so the default branch exists). Prepare either a Fine-grained Token limited to that repository's Contents read/write, or the Client ID of a GitHub OAuth App with Enable Device Flow checked.
+2. Click **GitHub login** in the top bar, then open the account panel from your avatar, fill in the repository (`owner/repo`), branch, path inside the repository, and a sync passphrase of at least 12 characters, and click **Sync now**.
+3. Synced data: connection profiles (each profile fully encrypted, `profiles.json`), cloud notes (the whole JSON encrypted, `notes.json`), and image-bed images (AES-256-GCM encrypted as `images/*.enc`). Everything is end-to-end encrypted with a key derived from the sync passphrase via PBKDF2, so the repository contains no plaintext. **AI settings and API keys are never synced.**
+4. On another device, sign in with the same GitHub account, use the same repository and passphrase, and sync to restore the data.
 
 ### Repository layout
 
@@ -131,12 +123,11 @@ Open [the local website](http://localhost:5174) or [the admin console](http://lo
 | --- | --- |
 | [src/views](src/views/) | Vue 3 workspaces for databases, servers, testing, and local services |
 | [src/components](src/components/) | Naive UI components, editors, terminals, and connection forms |
-| [src/stores](src/stores/) | Pinia stores for sessions, accounts, and settings |
+| [src/stores](src/stores/) | Pinia stores for sessions, GitHub login/sync, and settings |
 | [src/api](src/api/) | TypeScript bindings for native commands |
 | [src-tauri/src](src-tauri/src/) | Rust implementations of database drivers, remote sessions, and system operations |
 | [src-tauri/permissions](src-tauri/permissions/) | Tauri command permissions for the desktop window |
-| [xboard-web](xboard-web/) | Public website, admin console, and Node.js API |
-| [scripts](scripts/) | Development launcher, regression checks, version management, and release signing |
+| [scripts](scripts/) | Development launcher, version management, and release signing |
 
 When adding a desktop command, register it in [lib.rs](src-tauri/src/lib.rs) and review the [command allowlist](src-tauri/permissions/allow-app-commands.toml). A successful Rust build alone does not grant the window permission to invoke a command.
 
@@ -148,16 +139,13 @@ Configure a model provider in Settings to draft SQL, explain Redis commands, or 
 
 Xboard asks for confirmation by default. You can separately allow natural-language queries, corrected read-only retries, assistant-initiated queries, SQL card execution, and common Redis reads. These settings apply to **all connections on the device**. Use read-only database accounts where possible. Writes, schema changes, batches, SSH commands, HTTP requests, and unrecognized statements still require confirmation.
 
-### Connection sync and migration
+### Cross-device sync (private GitHub repository)
 
-**Back up the server database and each device before migrating.** Keep each device's `app.db` and `vault.key` together in protected storage. Older backups may contain plaintext credentials.
-
-1. Upgrade `xboard-web` first, then upgrade every desktop client. The server creates `xb_sync_state` and rejects legacy connection sync requests with HTTP 426. Do not point an older server at a migrated database.
-2. On the first device, open **Account Center → Data Mode → Cloud Data**. Set a separate sync passphrase of at least 12 characters and sync your connections. Enter the same passphrase on the other devices.
-3. Store the passphrase securely. An account password reset cannot recover it. Each device protects its derived key with a local key. Without a passphrase, the client does not upload local connections.
-4. Verify the first successful sync. This replaces the account's legacy plaintext credentials in `xb_connections` with client-encrypted profiles. The server still stores connection names, types, hosts, ports, and usernames as metadata. Cloud notes, old backups, and database logs are outside this migration.
-
-Sync compares the local, remote, and last synchronized versions of each connection. Changes to different connections merge automatically. Deletions use encrypted markers. If both sides changed the same connection, the entire sync stops. Preserve both copies, reconcile the conflicting profile, and retry. If another device committed first, sync again.
+1. Back up each device's `app.db` and `vault.key` together in protected storage before syncing.
+2. After signing in with GitHub, open the account panel and fill in the private repository `owner/repo`, branch (default `main`), path inside the repository (default `xboard`), and a sync passphrase of at least 12 characters. Use the same passphrase on every device.
+3. Connection profiles are uploaded one by one in encrypted form (`profiles.json`), cloud notes are uploaded as one encrypted JSON document (`notes.json`), and image-bed images are encrypted as `images/<file>.enc`. The repository stores ciphertext only.
+4. Sync compares the local, remote, and last synchronized versions. Changes to different connections merge automatically; deletions use encrypted markers. If both sides changed the same connection, sync stops and reports a conflict for you to reconcile. Concurrent file writes are detected through the GitHub file `sha` and retried once automatically.
+5. The sync passphrase cannot be recovered. **AI settings and API keys stay on your device and are never synced to GitHub.**
 
 ## Database operations and recovery
 
@@ -174,14 +162,12 @@ Sync compares the local, remote, and last synchronized versions of each connecti
 
 ## Run the checks
 
-Install npm dependencies in both projects first. The P1 checks also use Python 3 with SQLite, Bash, and temporary Ed25519 keys. On Windows, the script locates Bash through Git for Windows.
+Install npm dependencies in the repository root first. The P1 checks also use Python 3 with SQLite, Bash, and temporary Ed25519 keys. On Windows, the script locates Bash through Git for Windows.
 
 ```sh
 npm run typecheck
 cargo test --locked --lib --manifest-path src-tauri/Cargo.toml
-node scripts/p0-regression.mjs
 node scripts/p1-regression.mjs
-npm --prefix xboard-web run build
 ```
 
 ## Package and release
@@ -227,9 +213,9 @@ Set `NOTARY_PROFILE` if you use a different Keychain profile. The release script
 1. Generate an Ed25519 PEM key pair in an offline signing environment. Keep the private key outside the repository, client, and web server.
 2. Run `node scripts/sign-update.mjs private.pem --public-key` and set the printed `XB_UPDATE_PUBLIC_KEY` in the desktop build environment **before compiling**.
 3. Sign each final artifact with `node scripts/sign-update.mjs private.pem 2.4.0 setup.exe`. Substitute the exact release version and file. If the published filename differs, append it as the final argument.
-4. Merge the resulting `XB_UPDATE_SIGNATURES` JSON into the web server's environment variable of the same name. Preserve signatures for other releases and platforms, then restart the service.
+4. To use the in-app update check, configure the resulting `XB_UPDATE_SIGNATURES` JSON on a release API server (pointed to by `XB_API_BASE`). Skip this step if you distribute installers manually.
 
-The server selects signed releases by platform and channel. The client verifies the Ed25519 signature and SHA-256 digest. Automatic installation requires both a signature and the embedded public key.
+The client verifies the Ed25519 signature and SHA-256 digest. If `XB_UPDATE_PUBLIC_KEY` was not set at build time, the in-app updater refuses to install (secure by default).
 
 ### Deployment health checks
 

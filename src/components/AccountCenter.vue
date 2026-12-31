@@ -1,724 +1,326 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import {
-  CameraOutline,
-  CheckmarkCircle,
-  CheckmarkCircleOutline,
-  ChevronForwardOutline,
-  CloseOutline,
-  CloudOutline,
-  DesktopOutline,
-  KeyOutline,
-  LogoApple,
-  LogoTux,
-  LogoWindows,
-  LogOutOutline,
-  PhonePortraitOutline,
-  RefreshOutline,
-  SettingsOutline,
-  TimeOutline,
-  TrashOutline,
-} from '@vicons/ionicons5'
+import { onUnmounted, ref, watch } from 'vue'
+import { CloudOutline, CloseOutline, LogOutOutline, SyncOutline } from '@vicons/ionicons5'
 import { NButton, NIcon, NInput, NModal, useMessage } from 'naive-ui'
-import { cloudNotesPull, cloudUploadImage, type CloudDevice, type CloudNote } from '@/api'
-import { useCloudStore } from '@/stores/cloud'
-import { useSessionsStore } from '@/stores/sessions'
-import { useSettingsStore } from '@/stores/settings'
+import { useGithubStore } from '@/stores/github'
 
 const props = defineProps<{ show: boolean }>()
 const emit = defineEmits<{ 'update:show': [boolean]; logout: [] }>()
 
-const cloud = useCloudStore()
-const sessions = useSessionsStore()
-const settingsStore = useSettingsStore()
+const gh = useGithubStore()
 const message = useMessage()
-const noteBytes = ref(0)
-const imageBytes = ref(0)
-const configBytes = ref(0)
-const nav = ref<'data' | 'devices' | 'logs' | 'settings'>('data')
-const pwdOpen = ref(false)
-const pwd = ref('')
-const pwd2 = ref('')
-const pwdBusy = ref(false)
-const delOpen = ref(false)
-const delBusy = ref(false)
-const kickTarget = ref<CloudDevice | null>(null)
-const kickBusy = ref(false)
-const modeTarget = ref<'offline' | 'cloud' | null>(null)
-const logoutOpen = ref(false)
-const avatarInput = ref<HTMLInputElement | null>(null)
-const avatarBusy = ref(false)
 
-function confirmLogout() {
-  logoutOpen.value = false
-  emit('logout')
+const repo = ref('')
+const branch = ref('main')
+const path = ref('xboard')
+const passphrase = ref('')
+const saving = ref(false)
+
+function syncForm() {
+  repo.value = gh.config.repo || ''
+  branch.value = gh.config.branch || 'main'
+  path.value = gh.config.path || 'xboard'
+  passphrase.value = ''
 }
 
-function cropAvatar(file: File, size = 256): Promise<{ dataUrl: string; b64: string; mime: string }> {
-  return new Promise((resolve, reject) => {
-    const img = new Image()
-    const url = URL.createObjectURL(file)
-    img.onload = () => {
-      try {
-        const canvas = document.createElement('canvas')
-        canvas.width = size
-        canvas.height = size
-        const ctx = canvas.getContext('2d')
-        if (!ctx) throw new Error('无法初始化画布')
-        const side = Math.min(img.width, img.height)
-        const sx = (img.width - side) / 2
-        const sy = (img.height - side) / 2
-        ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size)
-        const mime = 'image/jpeg'
-        const dataUrl = canvas.toDataURL(mime, 0.86)
-        const comma = dataUrl.indexOf(',')
-        resolve({ dataUrl, b64: comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl, mime })
-      } catch (err) {
-        reject(err)
-      } finally {
-        URL.revokeObjectURL(url)
-      }
-    }
-    img.onerror = () => {
-      URL.revokeObjectURL(url)
-      reject(new Error('无法读取该图片'))
-    }
-    img.src = url
-  })
-}
-
-async function onPickAvatar(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file) return
-  if (!file.type.startsWith('image/')) {
-    message.warning('请选择图片文件')
-    return
-  }
-  if (file.size > 10 * 1024 * 1024) {
-    message.warning('图片不能超过 10MB')
-    return
-  }
-  avatarBusy.value = true
-  try {
-    const { dataUrl, b64, mime } = await cropAvatar(file, 256)
-    let finalUrl = dataUrl
-    try {
-      finalUrl = await cloudUploadImage(`avatar-${cloud.user?.id || 'u'}.jpg`, mime, b64)
-    } catch {
-      /* 图床不可用时回退到本地压缩后的 Data URL */
-    }
-    cloud.setAvatar(finalUrl)
-    message.success('头像已更新')
-  } catch (e) {
-    message.error(e instanceof Error ? e.message : String(e))
-  } finally {
-    avatarBusy.value = false
-  }
-}
-
-const email = computed(() => cloud.user?.username || '')
-const nick = computed(() => cloud.user?.nickname || email.value.split('@')[0] || '用户')
-const initial = computed(() => nick.value.slice(0, 1).toUpperCase())
-const navItems = [
-  { key: 'data' as const, label: '数据管理', icon: CloudOutline },
-  { key: 'devices' as const, label: '登录设备', icon: PhonePortraitOutline },
-  { key: 'logs' as const, label: '登录日志', icon: TimeOutline },
-  { key: 'settings' as const, label: '账号设置', icon: SettingsOutline },
-]
-
-function loginActionMeta(action: string) {
-  switch (action) {
-    case 'register':
-      return { label: '注册登录', cls: 'is-login' }
-    case 'logout':
-      return { label: '退出登录', cls: 'is-logout' }
-    case 'kick':
-      return { label: '踢出设备', cls: 'is-kick' }
-    default:
-      return { label: '密码登录', cls: 'is-login' }
-  }
-}
-
-let openRefreshTimer = 0
 watch(
   () => props.show,
   (show) => {
-    window.clearTimeout(openRefreshTimer)
     if (show) {
-      openRefreshTimer = window.setTimeout(() => {
-        if (!props.show) return
-        void cloud.refreshUser()
-        if (nav.value === 'data') void refreshUsage()
-        if (nav.value === 'devices') void cloud.loadDevices()
-        if (nav.value === 'logs') void cloud.loadLoginLogs()
-      }, 60)
+      syncForm()
+      void gh.refreshConfig()
+      void gh.refreshAccount()
     }
   },
 )
 
-watch(nav, (value) => {
-  if (!props.show) return
-  if (value === 'devices') void cloud.loadDevices()
-  if (value === 'logs') void cloud.loadLoginLogs()
-  if (value === 'data') void refreshUsage()
-})
-
-const connectionBytes = computed(() => {
+async function saveConfig() {
+  saving.value = true
   try {
-    return new Blob([JSON.stringify(sessions.dumpAllProfiles())]).size
-  } catch {
-    return 0
-  }
-})
-
-function utf8Bytes(text: string) {
-  return new Blob([text]).size
-}
-
-async function refreshUsage() {
-  // 1. 读取云笔记（优先云端，回退本地缓存），并拆分出内嵌 base64 图片体积
-  let notes: CloudNote[] = []
-  const token = cloud.user?.token
-  if (token && cloud.dataMode === 'cloud') {
-    try {
-      notes = await cloudNotesPull(token)
-    } catch {
-      notes = []
-    }
-  }
-  if (!notes.length) {
-    try {
-      const raw = localStorage.getItem(`xb-cloud-notes:${cloud.user?.id || 'local'}`)
-      const parsed = raw ? (JSON.parse(raw) as CloudNote[]) : []
-      if (Array.isArray(parsed)) notes = parsed
-    } catch {
-      notes = []
-    }
-  }
-  let notesSize = 0
-  let embeddedImgSize = 0
-  const dataImgRe = /data:image\/[a-z0-9.+-]+;base64,([A-Za-z0-9+/=]+)/gi
-  for (const item of notes) {
-    if (item.deleted) continue
-    const content = item.content || ''
-    let match: RegExpExecArray | null
-    dataImgRe.lastIndex = 0
-    while ((match = dataImgRe.exec(content)) !== null) {
-      embeddedImgSize += Math.floor((match[1].length * 3) / 4)
-    }
-    const stripped = content.replace(dataImgRe, '')
-    notesSize += utf8Bytes(`${item.title || ''}\n${stripped}`)
-  }
-  noteBytes.value = notesSize
-
-  // 2. 统计图床历史图片体积 + 笔记内嵌图片体积
-  let bedSize = 0
-  try {
-    const rawBed = localStorage.getItem('xb-image-bed')
-    const bed = rawBed ? (JSON.parse(rawBed) as Array<{ size?: number }>) : []
-    if (Array.isArray(bed)) {
-      bedSize = bed.reduce((sum, item) => sum + (Number(item?.size) || 0), 0)
-    }
-  } catch {
-    bedSize = 0
-  }
-  imageBytes.value = bedSize + embeddedImgSize
-
-  // 3. 统计配置体积（应用设置 + 部署配置 + 接口集合）
-  let cfgSize = 0
-  try {
-    cfgSize += utf8Bytes(JSON.stringify(settingsStore.settings || {}))
-    for (const key of ['xb-ssh-deploy-v1', 'xb-api-collections-v1', 'xb-api-saved-v1']) {
-      const val = localStorage.getItem(key)
-      if (val) cfgSize += utf8Bytes(val)
-    }
-  } catch {
-    /* ignore */
-  }
-  configBytes.value = cfgSize
-}
-
-const usageSlices = computed(() => {
-  const conn = connectionBytes.value
-  const notes = noteBytes.value
-  const images = imageBytes.value
-  const cfg = configBytes.value
-  return [
-    { key: 'conn', label: '连接', color: '#3b82f6', bytes: conn },
-    { key: 'notes', label: '笔记', color: '#8b5cf6', bytes: notes },
-    { key: 'images', label: '图片', color: '#06b6d4', bytes: images },
-    { key: 'cfg', label: '配置', color: '#ec4899', bytes: cfg },
-  ]
-})
-
-const donut = computed(() => {
-  const total = Math.max(1, usageSlices.value.reduce((sum, item) => sum + item.bytes, 0))
-  const radius = 52
-  const circ = 2 * Math.PI * radius
-  let offset = 0
-  return usageSlices.value.map((item) => {
-    const len = (item.bytes / total) * circ
-    const slice = { ...item, radius, circ, dash: `${len} ${circ}`, offset: -offset }
-    offset += len
-    return slice
-  })
-})
-
-function formatBytes(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes >= 10240 ? 0 : 1)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(bytes >= 10 * 1024 * 1024 ? 0 : 1)} MB`
-}
-
-const syncSecret = ref('')
-const syncRepeat = ref('')
-function clearSyncFields() {
-  syncSecret.value = ''
-  syncRepeat.value = ''
-}
-watch([() => props.show, () => cloud.user?.id, nav], clearSyncFields)
-async function syncConnections() {
-  if (syncSecret.value !== syncRepeat.value) return message.warning('两次口令不一致')
-  try {
-    await cloud.syncAll(syncSecret.value || undefined)
-    message.success('连接同步完成')
+    const cfg = await gh.saveConfig(repo.value, branch.value, path.value)
+    repo.value = cfg.repo
+    branch.value = cfg.branch
+    path.value = cfg.path
+    message.success('同步配置已保存')
   } catch (e) {
-    message.warning(String(e))
+    message.error(e instanceof Error ? e.message : String(e))
   } finally {
-    clearSyncFields()
+    saving.value = false
   }
 }
 
-function askMode(next: 'offline' | 'cloud') {
-  if (cloud.dataMode === next) return
-  modeTarget.value = next
-}
-
-async function confirmMode() {
-  if (!modeTarget.value) return
-  const next = modeTarget.value
-  cloud.setDataMode(next)
-  modeTarget.value = null
-  if (next === 'cloud' && cloud.loggedIn) {
-    try {
-      await cloud.syncAll()
-    } catch (e) {
-      message.warning(`已切换为云端数据，同步未完成：${String(e)}`)
-      return
-    }
-  }
-  message.success(next === 'cloud' ? '已切换为云端数据' : '已切换为离线数据')
-}
-
-function openPwd() {
-  pwd.value = ''
-  pwd2.value = ''
-  pwdOpen.value = true
-}
-
-async function submitPwd() {
-  if (pwd.value.trim().length < 8) {
-    message.error('密码至少 8 位字母、数字或特殊字符组合')
+async function runSync() {
+  if (!gh.account) {
+    message.warning('请先登录 GitHub 账号')
     return
   }
-  if (pwd.value !== pwd2.value) {
-    message.error('两次输入的密码不一致')
+  if (passphrase.value.trim() && passphrase.value.trim().length < 12) {
+    message.warning('同步口令至少 12 位')
     return
   }
-  pwdBusy.value = true
   try {
-    await cloud.changePassword(pwd.value)
-    pwdOpen.value = false
-    message.success('密码已修改，其他设备需要重新登录')
+    const cfg = await gh.saveConfig(repo.value, branch.value, path.value)
+    repo.value = cfg.repo
+    branch.value = cfg.branch
+    path.value = cfg.path
+    const summary = await gh.runSync(passphrase.value.trim() || undefined)
+    passphrase.value = ''
+    message.success(`同步完成：${summary.message}`)
   } catch (e) {
-    message.error(String(e))
-  } finally {
-    pwdBusy.value = false
+    message.error(e instanceof Error ? e.message : String(e))
   }
 }
 
-function deviceIcon(platform: string) {
-  if (platform === 'mac') return LogoApple
-  if (platform === 'windows') return LogoWindows
-  if (platform === 'linux') return LogoTux
-  return DesktopOutline
+async function logout() {
+  emit('logout')
 }
 
-function openKick(item: CloudDevice) {
-  kickTarget.value = item
-}
-
-async function confirmKick() {
-  const item = kickTarget.value
-  if (!item) return
-  kickBusy.value = true
-  try {
-    const current = await cloud.revokeDevice(item.id)
-    kickTarget.value = null
-    if (current) {
-      emit('update:show', false)
-      message.success('已退出当前设备')
-    } else {
-      message.success(`已将「${item.name}」退出登录`)
-    }
-  } catch (e) {
-    message.error(String(e))
-  } finally {
-    kickBusy.value = false
-  }
-}
-
-async function submitDelete() {
-  delBusy.value = true
-  try {
-    await cloud.deleteAccount()
-    delOpen.value = false
-    emit('update:show', false)
-    message.success('账号已删除')
-  } catch (e) {
-    message.error(String(e))
-  } finally {
-    delBusy.value = false
-  }
-}
-
+onUnmounted(() => {
+  passphrase.value = ''
+})
 </script>
 
 <template>
-  <NModal :show="props.show" :auto-focus="false" :trap-focus="false" :z-index="4400" @update:show="emit('update:show', $event)">
+  <NModal
+    :show="props.show"
+    :auto-focus="false"
+    :trap-focus="false"
+    :z-index="4400"
+    @update:show="emit('update:show', $event)"
+  >
     <div class="center-win">
       <header class="center-hero">
-        <button
-          type="button"
-          class="avatar lg avatar-btn"
-          :disabled="avatarBusy"
-          title="点击更换头像"
-          @click="avatarInput?.click()"
-        >
-          <img v-if="cloud.avatar" :src="cloud.avatar" alt="" class="avatar-img" />
-          <span v-else>{{ initial }}</span>
-          <span class="avatar-mask" :class="{ show: avatarBusy }">
-            <NIcon :size="18"><CameraOutline /></NIcon>
-          </span>
-        </button>
-        <input ref="avatarInput" type="file" accept="image/*" hidden @change="onPickAvatar" />
+        <span class="avatar lg">
+          <img v-if="gh.account?.avatar_url" :src="gh.account.avatar_url" alt="" class="avatar-img" />
+          <template v-else>{{ (gh.account?.login || '?').slice(0, 1).toUpperCase() }}</template>
+        </span>
         <div class="hero-meta">
-          <div class="hero-name-row">
-            <strong>{{ nick }}</strong>
-          </div>
-          <span>{{ email }}</span>
+          <strong>{{ gh.account?.name || gh.account?.login || '未登录' }}</strong>
+          <span>{{ gh.account ? `GitHub · ${gh.account.login}` : '尚未登录 GitHub' }}</span>
         </div>
         <button type="button" class="hero-out" title="关闭" @click="emit('update:show', false)">
           <NIcon :size="18"><CloseOutline /></NIcon>
         </button>
       </header>
-      <div class="center-body">
-        <aside>
-          <button
-            v-for="item in navItems"
-            :key="item.key"
-            type="button"
-            :class="{ on: nav === item.key }"
-            @click="nav = item.key"
-          >
-            <NIcon :size="16"><component :is="item.icon" /></NIcon>
-            {{ item.label }}
-          </button>
-          <button type="button" class="nav-logout" @click="logoutOpen = true">
-            <NIcon :size="16"><LogOutOutline /></NIcon>
-            退出登录
-          </button>
-        </aside>
-        <section v-if="nav === 'data'" class="pane data-pane">
-          <h4 class="quiet">数据模式</h4>
-          <button type="button" class="mode-card" :class="{ on: cloud.dataMode === 'offline' }" @click="askMode('offline')">
-            <div>
-              <strong>离线数据</strong>
-              <p>数据将不会上传到云端，您仅可以在当前设备访问和编辑这些数据（包括未登录状态）。</p>
-            </div>
-            <NIcon v-if="cloud.dataMode === 'offline'" :size="22" class="gold"><CheckmarkCircleOutline /></NIcon>
-          </button>
-          <button type="button" class="mode-card" :class="{ on: cloud.dataMode === 'cloud' }" @click="askMode('cloud')">
-            <div>
-              <strong>云端数据</strong>
-              <p>数据将会同步到云端，您可以在不同设备上访问和实时编辑这些数据。</p>
-            </div>
-            <NIcon v-if="cloud.dataMode === 'cloud'" :size="22" class="gold"><CheckmarkCircleOutline /></NIcon>
-          </button>
-          <section v-if="cloud.loggedIn && cloud.dataMode === 'cloud'" style="display:grid;gap:8px;margin:16px 0">
-            <strong>连接加密同步</strong>
-            <small>首次同步会加密迁移云端已有凭据。请设置独立口令并妥善保管，各设备使用同一口令，忘记后无法从云端找回。此设备会保存受本机密钥保护的同步密钥。</small>
-            <NInput type="password" v-model:value="syncSecret" placeholder="同步口令（至少 12 位，已设置可留空）" />
-            <NInput v-if="syncSecret" type="password" v-model:value="syncRepeat" placeholder="再次输入同步口令" />
-            <NButton :loading="cloud.busy" @click="syncConnections">同步连接</NButton>
-            <small role="status">{{ cloud.syncStatus }}</small>
-          </section>
-          <div class="usage-head">
-            <h4 class="quiet">本机数据用量（不限容量）</h4>
-          </div>
-          <div class="usage-box">
-            <svg class="donut" viewBox="0 0 160 160" aria-hidden="true">
-              <circle cx="80" cy="80" r="52" fill="none" stroke="var(--xb-surface-inset)" stroke-width="32" />
-              <circle
-                v-for="item in donut.filter((slice) => slice.bytes > 0)"
-                :key="item.key"
-                cx="80"
-                cy="80"
-                :r="item.radius"
-                fill="none"
-                :stroke="item.color"
-                stroke-width="32"
-                stroke-linecap="butt"
-                :stroke-dasharray="item.dash"
-                :stroke-dashoffset="item.offset"
-                transform="rotate(-90 80 80)"
-              />
-            </svg>
-            <ul class="usage-legend">
-              <li v-for="item in usageSlices" :key="item.key">
-                <i :style="{ background: item.color }" />
-                <span>{{ item.label }} {{ formatBytes(item.bytes) }}</span>
-              </li>
-            </ul>
-          </div>
-        </section>
-        <section v-else-if="nav === 'devices'" class="pane">
-          <h4>我的设备</h4>
-          <div class="device-list">
-            <div
-              v-for="item in cloud.devices"
-              :key="item.id"
-              class="device-card"
-              :class="{ current: item.current }"
-            >
-              <span class="os-ico">
-                <NIcon :size="22"><component :is="deviceIcon(item.platform)" /></NIcon>
-              </span>
-              <div>
-                <strong>{{ item.name }}</strong>
-                <p>
-                  {{ item.current ? '当前设备' : item.last_seen ? `最近活跃 ${item.last_seen}` : '已登录' }}
-                  <template v-if="item.ip"> · {{ item.ip }}</template>
-                  <template v-if="item.location"> · {{ item.location }}</template>
-                </p>
-              </div>
-              <NIcon v-if="item.current" :size="20" class="ok"><CheckmarkCircle /></NIcon>
-              <button
-                v-else
-                type="button"
-                class="device-kick-btn"
-                @click="openKick(item)"
-              >
-                <NIcon :size="14"><LogOutOutline /></NIcon>
-                退出
-              </button>
-            </div>
-            <p v-if="!cloud.devices.length" class="lead">暂无登录设备</p>
-          </div>
-        </section>
-        <section v-else-if="nav === 'logs'" class="pane">
-          <div class="pane-head-row">
-            <h4>登录日志</h4>
-            <button
-              type="button"
-              class="pane-refresh-btn"
-              :disabled="cloud.loginLogsLoading"
-              @click="cloud.loadLoginLogs()"
-            >
-              <NIcon :size="14" :class="{ spin: cloud.loginLogsLoading }"><RefreshOutline /></NIcon>
-              刷新
-            </button>
-          </div>
-          <div class="log-list">
-            <div v-for="item in cloud.loginLogs" :key="item.id" class="log-card">
-              <span class="os-ico">
-                <NIcon :size="20"><component :is="deviceIcon(item.platform)" /></NIcon>
-              </span>
-              <div class="log-main">
-                <div class="log-top">
-                  <strong>{{ item.device_name }}</strong>
-                  <span class="log-tag" :class="loginActionMeta(item.action).cls">
-                    {{ loginActionMeta(item.action).label }}
-                  </span>
-                </div>
-                <p>
-                  <span>{{ item.created_at }}</span>
-                  <template v-if="item.ip"> · {{ item.ip }}</template>
-                  <template v-if="item.location"> · {{ item.location }}</template>
-                </p>
-              </div>
-            </div>
-            <p v-if="!cloud.loginLogsLoading && !cloud.loginLogs.length" class="lead">暂无登录日志</p>
-          </div>
-        </section>
-        <section v-else class="pane">
-          <h4>账号安全</h4>
-          <div class="set-list">
-            <button type="button" class="set-item" @click="openPwd">
-              <NIcon :size="18"><KeyOutline /></NIcon>
-              <span>修改密码</span>
-              <NIcon :size="16" class="chev"><ChevronForwardOutline /></NIcon>
-            </button>
-            <button type="button" class="set-item danger" @click="delOpen = true">
-              <NIcon :size="18"><TrashOutline /></NIcon>
-              <span>删除账号</span>
-              <NIcon :size="16" class="chev"><ChevronForwardOutline /></NIcon>
-            </button>
-          </div>
-        </section>
-      </div>
-    </div>
-  </NModal>
 
-  <NModal v-model:show="pwdOpen" :auto-focus="false" :trap-focus="false" :z-index="4600">
-    <div class="pay-win pwd-win">
-      <button type="button" class="pwd-close" @click="pwdOpen = false">
-        <NIcon :size="18"><CloseOutline /></NIcon>
-      </button>
-      <header class="pay-title">修改密码</header>
-      <label class="pwd-label">新密码</label>
-      <NInput v-model:value="pwd" type="password" show-password-on="click" placeholder="至少8位字母、数字或特殊字符组合" size="large" />
-      <label class="pwd-label">确认新密码</label>
-      <NInput v-model:value="pwd2" type="password" show-password-on="click" placeholder="再次输入新密码" size="large" />
-      <NButton type="primary" block size="large" :loading="pwdBusy" class="redeem-btn" @click="submitPwd">提交</NButton>
-      <p class="pwd-warn">* 修改密码后其他设备均需要使用新密码重新登录。</p>
-    </div>
-  </NModal>
+      <div class="pane">
+        <h4 class="sec-title">
+          <NIcon :size="16"><CloudOutline /></NIcon>
+          GitHub 账号
+        </h4>
+        <p v-if="gh.account" class="lead">
+          已登录 GitHub 账号 <strong>{{ gh.account.login }}</strong>，用于访问你的私有同步仓库。
+        </p>
+        <p v-else class="lead">尚未登录 GitHub。所有本地功能不登录也能正常使用。</p>
+        <NButton v-if="gh.account" size="small" secondary @click="logout">
+          <template #icon><NIcon><LogOutOutline /></NIcon></template>
+          退出 GitHub 登录
+        </NButton>
 
-  <NModal v-model:show="delOpen" :auto-focus="false" :trap-focus="false" :z-index="4600">
-    <div class="pay-win pwd-win">
-      <button type="button" class="pwd-close" @click="delOpen = false">
-        <NIcon :size="18"><CloseOutline /></NIcon>
-      </button>
-      <header class="pay-title">删除账号</header>
-      <p class="pay-note">删除后无法恢复。云端保存的连接同步数据会被清除，本地连接不受影响。</p>
-      <NButton type="error" block size="large" :loading="delBusy" @click="submitDelete">确认删除</NButton>
-    </div>
-  </NModal>
+        <h4 class="sec-title" style="margin-top: 22px">
+          <NIcon :size="16"><SyncOutline /></NIcon>
+          跨设备同步（GitHub 私有仓库）
+        </h4>
+        <p class="lead">
+          同步内容：<strong>连接配置</strong>（逐条加密）、<strong>云笔记</strong>（加密）、<strong>图床图片</strong>（加密），
+          全部以 AES-256-GCM 端到端加密后上传到你的私有仓库。
+          <strong>AI 配置与 API Key 只保存在本机，不会参与同步。</strong>
+        </p>
 
-  <NModal :show="Boolean(modeTarget)" :auto-focus="false" :trap-focus="false" :z-index="4600" @update:show="modeTarget = $event ? modeTarget : null">
-    <div class="kick-win">
-      <p>离线数据和云端数据独立不互通，切换数据模式将会丢失当前未保存的修改，是否确定要切换？</p>
-      <div class="kick-actions">
-        <button type="button" class="kick-cancel" @click="modeTarget = null">取消</button>
-        <button type="button" class="kick-ok" @click="confirmMode">切换</button>
-      </div>
-    </div>
-  </NModal>
+        <div class="form-grid">
+          <label class="field">
+            <span>仓库（owner/repo）</span>
+            <NInput v-model:value="repo" size="small" placeholder="例如 myname/xboard-sync" />
+          </label>
+          <div class="row2">
+            <label class="field">
+              <span>分支</span>
+              <NInput v-model:value="branch" size="small" placeholder="main" />
+            </label>
+            <label class="field">
+              <span>仓库内路径</span>
+              <NInput v-model:value="path" size="small" placeholder="xboard" />
+            </label>
+          </div>
+          <label class="field">
+            <span>同步口令（至少 12 位；已设置过可留空）</span>
+            <NInput
+              v-model:value="passphrase"
+              size="small"
+              type="password"
+              show-password-on="click"
+              :placeholder="gh.config.has_passphrase ? '已设置，留空则继续使用本机保存的密钥' : '首次同步必须设置，其他设备需输入相同口令'"
+            />
+          </label>
+        </div>
 
-  <NModal :show="Boolean(kickTarget)" :auto-focus="false" :trap-focus="false" :z-index="4600" @update:show="kickTarget = $event ? kickTarget : null">
-    <div class="kick-win">
-      <p>
-        {{ kickTarget?.current ? '确定退出当前设备登录吗？退出后需要重新登录。' : `确定将「${kickTarget?.name}」退出登录吗？该设备需要重新登录后才能继续使用。` }}
-      </p>
-      <div class="kick-actions">
-        <button type="button" class="kick-cancel" @click="kickTarget = null">取消</button>
-        <button type="button" class="kick-ok" :disabled="kickBusy" @click="confirmKick">退出</button>
-      </div>
-    </div>
-  </NModal>
+        <div class="actions">
+          <NButton size="small" :loading="saving" @click="saveConfig">保存配置</NButton>
+          <NButton size="small" type="primary" :loading="gh.syncing" :disabled="!gh.account" @click="runSync">
+            立即同步
+          </NButton>
+        </div>
 
-  <NModal v-model:show="logoutOpen" :auto-focus="false" :trap-focus="false" :z-index="4600">
-    <div class="kick-win">
-      <p>确定退出当前账号登录吗？退出后需要重新登录才能同步云端数据。</p>
-      <div class="kick-actions">
-        <button type="button" class="kick-cancel" @click="logoutOpen = false">取消</button>
-        <button type="button" class="kick-ok" @click="confirmLogout">退出登录</button>
+        <p class="status-line">
+          上次同步：{{ gh.config.last_sync || '尚未同步' }}
+          <template v-if="gh.config.has_passphrase"> · 本机已保存同步密钥</template>
+        </p>
+        <p v-if="gh.lastResult" class="ok-line">{{ gh.lastResult.message }}</p>
+        <p class="foot-tip">
+          仓库需为<strong>私有仓库</strong>；Token 仅需该仓库 Contents 读写权限。同步文件在仓库中的位置：
+          <code>{{ (path || 'xboard').replace(/^\/+|\/+$/g, '') }}/profiles.json</code>、
+          <code>notes.json</code>、<code>images/*.enc</code>。
+        </p>
       </div>
     </div>
   </NModal>
 </template>
 
 <style scoped>
-.center-win,
-.pay-title {
-  text-align: center;
-  font-size: 16px;
-  font-weight: 700;
-  margin-bottom: 18px;
+.center-win {
+  width: min(620px, 92vw);
+  max-height: 90vh;
+  overflow-y: auto;
+  border-radius: 16px;
+  background: var(--xb-surface, #fff);
+  color: var(--xb-text, #111);
+  box-shadow: var(--xb-shadow-lg);
 }
 
-.redeem-win .redeem-btn,
-.pwd-win .redeem-btn {
-  margin-top: 14px;
-}
-
-.set-list {
-  border: 1px solid var(--xb-border);
-  border-radius: 10px;
-  overflow: hidden;
-}
-
-.set-item {
+.center-hero {
   display: flex;
   align-items: center;
-  gap: 10px;
-  width: 100%;
-  height: 48px;
-  padding: 0 14px;
-  border: 0;
+  gap: 12px;
+  padding: 18px 20px;
   border-bottom: 1px solid var(--xb-border);
-  background: var(--xb-surface);
-  color: inherit;
-  cursor: pointer;
-  font-size: 14px;
-  text-align: left;
 }
 
-.set-item:last-child {
-  border-bottom: 0;
+.avatar.lg {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--xb-primary);
+  color: var(--xb-on-primary);
+  font-size: 18px;
+  font-weight: 700;
+  overflow: hidden;
+  flex-shrink: 0;
 }
 
-.set-item span {
+.avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.hero-meta {
+  min-width: 0;
   flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.set-item .chev {
+.hero-meta strong {
+  font-size: 16px;
+}
+
+.hero-meta span {
+  font-size: 12px;
   color: var(--xb-text-muted);
 }
 
-.set-item.danger {
-  color: #e11d48;
-}
-
-.pwd-win {
-  position: relative;
-}
-
-.pwd-close {
-  position: absolute;
-  top: 16px;
-  right: 16px;
+.hero-out {
   border: 0;
   background: transparent;
   color: var(--xb-text-muted);
   cursor: pointer;
-  padding: 4px;
+  padding: 6px;
+  border-radius: 8px;
 }
 
-.pwd-label {
-  display: block;
-  margin: 12px 0 6px;
-  font-size: 13px;
+.hero-out:hover {
+  background: var(--xb-surface-inset);
 }
 
-.pwd-warn {
+.pane {
+  padding: 18px 20px 20px;
+}
+
+.sec-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.lead {
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--xb-text-secondary);
+}
+
+.form-grid {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.row2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--xb-text-secondary);
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.status-line {
   margin: 12px 0 0;
   font-size: 12px;
-  color: #e11d48;
-}
-
-.pay-note {
-  margin: 12px 0 16px;
-  font-size: 12px;
   color: var(--xb-text-muted);
-  line-height: 1.55;
 }
 
-@media (max-width: 820px) {
-  .center-body {
+.ok-line {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #16a34a;
+}
+
+.foot-tip {
+  margin: 12px 0 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--xb-text-muted);
+}
+
+.foot-tip code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--xb-surface-inset);
+}
+
+@media (max-width: 560px) {
+  .row2 {
     grid-template-columns: 1fr;
   }
 }

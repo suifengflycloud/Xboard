@@ -22,7 +22,7 @@
 
 Xboard 将数据库连接、远程终端和 HTTP 请求集中在同一个窗口中。当接口返回过期数据时，你可以重放请求、在 Redis 中检查缓存值、与数据库记录比对，并通过 SSH 查看服务器日志。
 
-连接配置默认保存在本机。无需运行 Web 服务即可在本地使用；账号同步与 AI 辅助均为可选功能。
+连接配置默认保存在本机。所有本地功能无需登录、也无需运行任何服务端即可使用；GitHub 登录与跨设备加密同步、AI 辅助均为可选功能。
 
 ## 项目预览
 
@@ -30,17 +30,17 @@ Xboard 将数据库连接、远程终端和 HTTP 请求集中在同一个窗口�
 
 | 本地软件服务 | 数据库工作台 |
 | :--- | :--- |
-| [![软件服务列表，MySQL 正在 3306 端口运行](./docs/images/previews/service-catalog.png)](./xboard-web/src/assets/desktop/service-catalog.png) | [![MySQL 数据库树和 biz_order 订单表的字段与数据](./docs/images/previews/mysql-orders.png)](./xboard-web/src/assets/desktop/mysql-orders.png) |
+| [![软件服务列表，MySQL 正在 3306 端口运行](./docs/images/previews/service-catalog.png)](./docs/images/previews/service-catalog.png) | [![MySQL 数据库树和 biz_order 订单表的字段与数据](./docs/images/previews/mysql-orders.png)](./docs/images/previews/mysql-orders.png) |
 | **搭建开发环境。** 按分类选择 Nginx、MySQL、Redis 等软件和版本。服务启动后，可以直接在卡片上查看端口、打开配置和日志。 | **查看订单数据。** 从左侧展开 MySQL 数据库，打开 `biz_order` 表。按订单状态筛选记录，再按金额排序或导出结果。 |
 
 | API 请求调试 | 远程终端 |
 | :--- | :--- |
-| [![API 工作区左侧编辑请求参数，右侧查看响应](./docs/images/previews/http-client.png)](./xboard-web/src/assets/desktop/http-client.png) | [![SSH 终端中的 Ubuntu 系统负载、磁盘和内存用量](./docs/images/previews/ssh-session.png)](./xboard-web/src/assets/desktop/ssh-session.png) |
+| [![API 工作区左侧编辑请求参数，右侧查看响应](./docs/images/previews/http-client.png)](./docs/images/previews/http-client.png) | [![SSH 终端中的 Ubuntu 系统负载、磁盘和内存用量](./docs/images/previews/ssh-session.png)](./docs/images/previews/ssh-session.png) |
 | **复现接口问题。** 粘贴 cURL 或输入请求地址，在左侧调整参数、请求头和请求体，发送后在右侧查看响应。 | **查看服务器状态。** 通过 SSH 登录 Ubuntu，查看系统负载、磁盘和内存用量。需要检查配置时，可以切换到同一台主机的文件视图。 |
 
 | Xboard 智能助手 | 工具箱 |
 | :--- | :--- |
-| [![选中数据库连接后，智能助手提供编写 SQL、优化查询和排查报错的入口](./docs/images/previews/ai-workspace.png)](./xboard-web/src/assets/desktop/ai-workspace.png) | [![工具箱中的 AI 工具分类、搜索框和收藏入口](./docs/images/previews/tool-catalog.png)](./xboard-web/src/assets/desktop/tool-catalog.png) |
+| [![选中数据库连接后，智能助手提供编写 SQL、优化查询和排查报错的入口](./docs/images/previews/ai-workspace.png)](./docs/images/previews/ai-workspace.png) | [![工具箱中的 AI 工具分类、搜索框和收藏入口](./docs/images/previews/tool-catalog.png)](./docs/images/previews/tool-catalog.png) |
 | **围绕当前数据库提问。** 选中连接后，输入 `@` 添加相关表，让助手编写 SQL、分析执行计划或排查报错。 | **找到常用工具。** 按写作、图像、编程等分类浏览 AI 工具，也可以按名称或用途搜索，把常用项加入收藏。 |
 
 ## 功能概览
@@ -100,30 +100,22 @@ Tauri 会在 `http://localhost:1420` 启动 Vite 并打开桌面窗口。请使�
 
 | 命令 | 用途 |
 | --- | --- |
-| `npm run tauri dev` | 连接本地 API（`http://localhost:5174`）运行桌面应用。 |
-| `npm run tauri pro` | 连接线上 API 运行开发构建；必须显式设置 `XB_API_BASE`（不再内置官方地址），否则启动器退出。操作可能影响线上数据。 |
+| `npm run tauri dev` | 启动桌面应用开发模式（Vite + Tauri + Rust 后端）。 |
 | `npm run typecheck` | 检查 Vue 组件和 TypeScript。 |
 | `npm run build` | 将桌面前端构建到 `dist/`。 |
 | `node build.mjs --dry-run` | 预览打包命令，不修改文件，也不执行编译。 |
+| `node build.mjs 2.3.2` | 打包 Windows NSIS 安装包（macOS 上生成 APP/DMG）。 |
 
-设置 `XB_API_BASE` 可覆盖 API 端点。发布版默认不连接任何云端服务，也不会上报访问记录或遥测数据；只有把 `XB_API_BASE` 指向你的 Xboard 后台（运行时或构建时设置）才会启用登录、同步、云笔记、更新检查等云端功能。桌面端启动器在两种开发模式下均接受该变量。
+桌面端默认不连接任何云端服务，也不会上报访问记录或遥测数据。跨设备同步只在你登录 GitHub 并主动点击同步时，把加密后的数据写入你自己指定的 GitHub 私有仓库（见下文「跨设备加密同步」）；AI 配置与 API Key 只保存在本机。`XB_API_BASE` 仅作为可选的更新检查/版本接口地址使用，不配置时相关功能自动跳过。
 
-### 官网与管理后台
+### 跨设备加密同步（GitHub 私有仓库）
 
-[web 项目](xboard-web/) 拥有独立的依赖，提供官网、账号 API、版本下载和管理后台。如需在本地使用这些功能，请在另一个终端启动该项目。
+桌面端不再包含官网或账号后台，登录改为 GitHub 授权（OAuth Device Flow，或 Personal Access Token 备选），全部逻辑在本地 Rust 后端完成，不经过任何中间服务器：
 
-```sh
-cd xboard-web
-npm ci
-```
-
-在 MySQL 8 中执行 [db/xboard.sql](db/xboard.sql)，创建默认的 `xboard` 数据库和数据表。将 [.env.example](xboard-web/.env.example) 复制为 `xboard-web/.env`，并配置 `XB_DB_HOST`、`XB_DB_PORT`、`XB_DB_NAME`、`XB_DB_USER` 和 `XB_DB_PASS`。首次请求 API 前请设置 `XB_ADMIN_INIT_PASS`。服务在初始化期间需要创建和修改数据表的权限。
-
-```sh
-npm run dev
-```
-
-打开[本地官网](http://localhost:5174)或[管理后台](http://localhost:5174/admin)。登录后请修改初始管理员密码。数据库凭据和 `XB_IMG_KEY` 只应保存在服务器端。生产环境配置参见 [Web 部署指南](xboard-web/README.md)。
+1. 在 GitHub 创建一个**私有仓库**（建议先提交一个 README，让默认分支存在）。准备 Fine-grained Token（只授予该仓库 Contents 读写权限）或 GitHub OAuth App 的 Client ID（应用设置中需勾选 Enable Device Flow）。
+2. 点击顶栏「GitHub 登录」完成授权，点击头像进入账号面板，填写仓库（`owner/repo`）、分支、仓库内路径与至少 12 位的同步口令，点击「立即同步」。
+3. 同步内容：连接配置（每条连接完整信息加密，`profiles.json`）、云笔记（整份 JSON 加密，`notes.json`）、图床图片（AES-256-GCM 加密为 `images/*.enc`）。全部使用同步口令经 PBKDF2 派生的密钥做端到端加密，仓库中不保存任何明文；**AI 配置与 API Key 不参与同步**。
+4. 其他设备登录同一 GitHub 账号、填写相同仓库与口令后同步即可恢复数据。
 
 ### 仓库结构
 
@@ -131,12 +123,11 @@ npm run dev
 | --- | --- |
 | [src/views](src/views/) | 数据库、服务器、测试和本地服务等 Vue 3 工作区 |
 | [src/components](src/components/) | Naive UI 组件、编辑器、终端和连接表单 |
-| [src/stores](src/stores/) | 会话、账号和设置的 Pinia Store |
+| [src/stores](src/stores/) | 会话、GitHub 登录与同步、设置的 Pinia Store |
 | [src/api](src/api/) | 原生命令的 TypeScript 绑定 |
 | [src-tauri/src](src-tauri/src/) | 数据库驱动、远程会话和系统操作的 Rust 实现 |
 | [src-tauri/permissions](src-tauri/permissions/) | 桌面窗口的 Tauri 命令权限 |
-| [xboard-web](xboard-web/) | 官网、管理后台和 Node.js API |
-| [scripts](scripts/) | 开发启动器、回归检查、版本管理和发布签名 |
+| [scripts](scripts/) | 开发启动器、版本管理和发布签名 |
 
 新增桌面命令时，请在 [lib.rs](src-tauri/src/lib.rs) 中注册，并检查[命令白名单](src-tauri/permissions/allow-app-commands.toml)。仅 Rust 编译成功并不会授予窗口调用该命令的权限。
 
@@ -148,16 +139,13 @@ npm run dev
 
 Xboard 默认要求确认。你可以分别允许自然语言查询、修正后的只读重试、助手主动发起的查询、SQL 卡片执行和常见 Redis 读取。这些设置对**设备上的所有连接**生效。请尽量使用只读数据库账号。写入、结构变更、批处理、SSH 命令、HTTP 请求和无法识别的语句仍需确认。
 
-### 连接同步与迁移
+### 跨设备同步（GitHub 私有仓库）
 
-**迁移前请备份服务器数据库和每台设备。** 请将每台设备的 `app.db` 与 `vault.key` 一起保存在受保护的存储位置。旧备份可能包含明文凭据。
-
-1. 先升级 `xboard-web`，再升级所有桌面客户端。服务端会创建 `xb_sync_state`，并以 HTTP 426 拒绝旧版连接同步请求。不要将旧版服务端指向已迁移的数据库。
-2. 在第一台设备上打开 **账号中心 → 数据模式 → 云端数据**，设置至少 12 个字符的独立同步口令，然后同步连接。在其他设备上输入相同的口令。
-3. 请妥善保存同步口令。重置账号密码无法找回该口令。每台设备使用本地密钥保护派生密钥。未设置口令时，客户端不会上传本地连接。
-4. 确认首次同步成功。此操作会将账号在 `xb_connections` 中的旧版明文凭据替换为客户端加密的连接配置。服务端仍会保存连接名称、类型、主机、端口和用户名作为元数据。云端笔记、旧备份和数据库日志不在此次迁移范围内。
-
-同步会比较每条连接的本地、远端和上次同步版本。不同连接的修改会自动合并。删除操作使用加密标记。如果双方修改了同一条连接，整个同步过程会停止。请保留两份副本，协调冲突配置后重试。如果另一台设备先提交了修改，请重新同步。
+1. 同步前建议备份每台设备的 `app.db` 与 `vault.key`（两者一起保存在受保护的位置）。
+2. 登录 GitHub 后，在账号面板填写私有仓库 `owner/repo`、分支（默认 `main`）、仓库内路径（默认 `xboard`）和至少 12 位的同步口令；各台设备使用同一个口令。
+3. 连接配置逐条加密上传（`profiles.json`），云笔记整份 JSON 加密上传（`notes.json`），图床图片加密为 `images/<文件名>.enc` 上传；仓库里只有密文，没有明文。
+4. 同步会比较本地、远端与上次同步版本：不同连接的修改自动合并，删除使用加密标记；双方同时修改同一条连接时会停止同步并提示冲突，请协调后重试。文件级并发写入通过 GitHub 文件 `sha` 检测并自动重试一次。
+5. 同步口令无法找回，忘记口令将无法解密仓库中已有数据。**AI 配置与 API Key 只保存在本机，不会同步到 GitHub。**
 
 ## 数据库操作与恢复
 
@@ -174,14 +162,12 @@ Xboard 默认要求确认。你可以分别允许自然语言查询、修正后�
 
 ## 运行检查
 
-请先在两个项目中安装 npm 依赖。P1 检查还需要 Python 3（含 SQLite）、Bash 和临时 Ed25519 密钥。在 Windows 上，脚本会通过 Git for Windows 定位 Bash。
+请先在仓库根目录安装 npm 依赖。P1 检查还需要 Python 3（含 SQLite）、Bash 和临时 Ed25519 密钥。在 Windows 上，脚本会通过 Git for Windows 定位 Bash。
 
 ```sh
 npm run typecheck
 cargo test --locked --lib --manifest-path src-tauri/Cargo.toml
-node scripts/p0-regression.mjs
 node scripts/p1-regression.mjs
-npm --prefix xboard-web run build
 ```
 
 ## 打包与发布
@@ -227,9 +213,9 @@ node build.mjs 2.4.0 --arch all --notarize
 1. 在离线签名环境中生成 Ed25519 PEM 密钥对。私钥不得存放在仓库、客户端或 Web 服务器中。
 2. 运行 `node scripts/sign-update.mjs private.pem --public-key`，并在**编译前**将输出的 `XB_UPDATE_PUBLIC_KEY` 设置到桌面端构建环境。
 3. 使用 `node scripts/sign-update.mjs private.pem 2.4.0 setup.exe` 为每个最终产物签名。请替换为准确的发布版本和文件名；如果发布后的文件名不同，请将其作为最后一个参数传入。
-4. 将生成的 `XB_UPDATE_SIGNATURES` JSON 合并到 Web 服务器同名环境变量中。保留其他版本和平台的签名，然后重启服务。
+4. 如需使用应用内「检查更新」，把生成的 `XB_UPDATE_SIGNATURES` JSON 配置到提供发布接口的服务端（通过 `XB_API_BASE` 指定）；不使用应用内更新可跳过此步，直接分发安装包即可。
 
-服务端按平台和通道选择已签名的发布版本。客户端会验证 Ed25519 签名和 SHA-256 摘要。自动安装需要同时具备签名和内嵌公钥。
+客户端会验证 Ed25519 签名和 SHA-256 摘要；未在编译时设置 `XB_UPDATE_PUBLIC_KEY` 时，应用内更新会拒绝安装（安全默认）。
 
 ### 部署健康检查
 

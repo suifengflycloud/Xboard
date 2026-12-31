@@ -178,9 +178,9 @@ function buildSteps(): DriveStep[] {
     steps.push({
       element: accountDock,
       popover: {
-        title: '第五步：账号登录（可选）',
+        title: '第五步：GitHub 登录与加密同步（可选）',
         description:
-          '所有功能不登录也能直接使用。如需跨设备同步，可选择性登录账号，把连接配置通过独立口令在本地加密后同步至你的云端。',
+          '所有功能不登录也能直接使用。如需跨设备同步，可选择性使用 GitHub 登录，把连接配置、云笔记和图床图片用同步口令端到端加密后同步到你自己的 GitHub 私有仓库（AI 配置与 API Key 只保存在本机）。',
         side: 'bottom',
         align: 'end',
       },

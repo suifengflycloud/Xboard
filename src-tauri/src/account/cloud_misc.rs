@@ -1,29 +1,7 @@
 use super::client::{request_json, url_encode};
-use super::types::{CloudNote, CloudRelease};
+use super::types::CloudRelease;
 use reqwest::Method;
 use serde::Deserialize;
-use serde_json::json;
-
-#[tauri::command]
-pub async fn cloud_notes_pull(token: String) -> Result<Vec<CloudNote>, String> {
-    request_json(Method::GET, "/api/cloud/notes/pull", Some(&token), None).await
-}
-
-#[tauri::command]
-pub async fn cloud_notes_push(token: String, notes: Vec<CloudNote>) -> Result<usize, String> {
-    #[derive(Deserialize)]
-    struct Resp {
-        count: usize,
-    }
-    let resp: Resp = request_json(
-        Method::POST,
-        "/api/cloud/notes/push",
-        Some(&token),
-        Some(json!({ "notes": notes })),
-    )
-    .await?;
-    Ok(resp.count)
-}
 
 #[tauri::command]
 pub async fn cloud_latest_release(

@@ -102,7 +102,7 @@ const DEFAULT_PAGE_BINDINGS: Record<string, () => AiPageBinding> = {
     domain: 'sql',
     connected: false,
     requireSession: false,
-    context: '当前位于 Xboard 设置页面（主题、布局、AI 模型与 API Key、账号与云同步）。请协助解答配置项、模型选择与快捷键使用。',
+    context: '当前位于 Xboard 设置页面（主题、布局、AI 模型与 API Key、GitHub 登录与加密同步）。请协助解答配置项、模型选择与快捷键使用。',
     placeholder: '咨询 Xboard 配置、AI 模型选择或快捷键…',
     quickPrompts: [
       { id: 'set-model', label: '模型怎么选', text: '日常写 SQL、排查 Linux 日志和调试接口，分别推荐哪种 AI 模型与思考深度？' },

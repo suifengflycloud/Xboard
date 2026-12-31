@@ -1,217 +1,180 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { FlashOutline, PersonOutline } from '@vicons/ionicons5'
 import { NButton, NIcon, NInput, NModal, useMessage } from 'naive-ui'
-import { useCloudStore } from '@/stores/cloud'
+import { open } from '@tauri-apps/plugin-shell'
+import { useGithubStore } from '@/stores/github'
 import AccountCenter from '@/components/AccountCenter.vue'
-import TermsModal from '@/components/TermsModal.vue'
 
 defineProps<{ compact?: boolean }>()
 
-const cloud = useCloudStore()
+const gh = useGithubStore()
 const message = useMessage()
-watch(() => cloud.syncStatus, status => {
-  // 未设置同步口令时只在账号中心展示状态，避免每次启动都弹窗。
-  if (status === '连接仅保存在本机，请在账号中心的数据模式中设置同步口令') return
-  if (status && !status.startsWith('已加密同步') && !status.startsWith('正在同步')) {
-    message.warning(status, { duration: 6000 })
-  }
-})
+
 const authOpen = ref(false)
 const centerOpen = ref(false)
-const termsOpen = ref(false)
-const tab = ref<'login' | 'register' | 'reset'>('login')
-const username = ref('')
-const password = ref('')
-const confirmPassword = ref('')
-// prod 联调也使用 Vite 开发服务器，不能只通过 DEV 区分。
-const localRegistration = import.meta.env.DEV && import.meta.env.VITE_XB_REGISTER_MODE !== 'email'
-const verifyOpen = ref(false)
-const digits = ref(['', '', '', ''])
-const sending = ref(false)
-const countdown = ref(0)
-let timer: number | null = null
-const digitRefs = ref<HTMLInputElement[]>([])
+const mode = ref<'device' | 'token'>('device')
+const clientIdInput = ref('')
+const starting = ref(false)
+const deviceCode = ref('')
+const userCode = ref('')
+const verifyUrl = ref('https://github.com/login/device')
+const pollStatus = ref('')
+let pollTimer: number | null = null
+let pollIntervalMs = 5000
+let pollErrors = 0
+const tokenInput = ref('')
+const tokenBusy = ref(false)
 
-const initial = computed(() => (cloud.user?.nickname || cloud.user?.username || '?').slice(0, 1).toUpperCase())
-const verifyCode = computed(() => digits.value.join(''))
-const title = computed(() => {
-  if (tab.value === 'register') return '注册 Xboard 账户'
-  if (tab.value === 'reset') return '重置密码'
-  return '登录 Xboard 账户'
-})
+const initial = computed(() => (gh.account?.name || gh.account?.login || '?').slice(0, 1).toUpperCase())
+const loggedIn = computed(() => Boolean(gh.account))
 
-function clearTimer() {
-  if (timer != null) {
-    window.clearInterval(timer)
-    timer = null
+function stopPoll() {
+  if (pollTimer != null) {
+    window.clearTimeout(pollTimer)
+    pollTimer = null
   }
 }
-
-function startCountdown(seconds = 40) {
-  countdown.value = seconds
-  clearTimer()
-  timer = window.setInterval(() => {
-    countdown.value -= 1
-    if (countdown.value <= 0) clearTimer()
-  }, 1000)
-}
-
-watch(tab, () => {
-  confirmPassword.value = ''
-  verifyOpen.value = false
-  digits.value = ['', '', '', '']
-})
 
 watch(authOpen, (show) => {
   if (!show) {
-    confirmPassword.value = ''
-    password.value = ''
-    verifyOpen.value = false
-    digits.value = ['', '', '', '']
-    clearTimer()
+    stopPoll()
+    deviceCode.value = ''
+    userCode.value = ''
+    pollStatus.value = ''
+    tokenInput.value = ''
+    starting.value = false
+    tokenBusy.value = false
+  } else {
+    clientIdInput.value = gh.clientId || ''
   }
 })
 
-onUnmounted(clearTimer)
+onUnmounted(stopPoll)
 
 function openAccount() {
-  if (cloud.loggedIn) {
+  if (loggedIn.value) {
     centerOpen.value = true
     return
   }
-  tab.value = 'login'
+  mode.value = 'device'
   authOpen.value = true
 }
 
-function isEmail(value: string) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
-}
-
-async function submit() {
-  if (cloud.busy || sending.value) return
-  const name = username.value.trim()
-  const pass = password.value
-  if (tab.value === 'login') {
-    if (!name || !pass) {
-      message.warning('请输入邮箱和密码')
-      return
-    }
-    try {
-      await cloud.login(name, pass)
-      password.value = ''
-      authOpen.value = false
-      message.success('登录成功')
-    } catch (e) {
-      message.error(String(e))
-    }
-    return
-  }
-  if (!isEmail(name)) {
-    message.warning('请输入有效邮箱')
-    return
-  }
-  if (pass.trim().length < 8) {
-    message.warning('密码至少 8 位')
-    return
-  }
-  if (tab.value === 'register' && localRegistration) {
-    if (!confirmPassword.value || pass !== confirmPassword.value) {
-      message.warning(confirmPassword.value ? '两次输入的密码不一致' : '请再次输入密码')
-      return
-    }
-    try {
-      await cloud.register(name, pass, { confirmPassword: confirmPassword.value })
-      authOpen.value = false
-      message.success('注册成功，已自动登录')
-    } catch (e) {
-      message.error(String(e))
-    }
-    return
-  }
-  await sendCode()
-}
-
-async function sendCode() {
-  const purpose = tab.value
-  if (purpose === 'login' || (purpose === 'register' && localRegistration) || sending.value) return
-  const name = username.value.trim()
-  sending.value = true
+async function copyCode() {
   try {
-    await cloud.sendCode(name, purpose)
-    if (!authOpen.value || tab.value !== purpose || username.value.trim() !== name) return
-    digits.value = ['', '', '', '']
-    verifyOpen.value = true
-    startCountdown(60)
-    message.success('验证码已发送，请查收邮箱')
-    await nextTick()
-    digitRefs.value[0]?.focus()
+    await navigator.clipboard.writeText(userCode.value)
+    message.success('授权码已复制')
+  } catch {
+    message.warning('复制失败，请手动选择授权码复制')
+  }
+}
+
+async function openVerify() {
+  try {
+    await open(verifyUrl.value)
   } catch (e) {
-    message.error(String(e))
+    message.warning(`无法自动打开浏览器，请手动访问 ${verifyUrl.value}`)
+  }
+}
+
+function schedulePoll(code: string) {
+  stopPoll()
+  pollTimer = window.setTimeout(() => void pollOnce(code), pollIntervalMs)
+}
+
+async function pollOnce(code: string) {
+  if (!authOpen.value || !code) return
+  let res
+  try {
+    res = await gh.pollDevice(code, clientIdInput.value.trim() || undefined)
+  } catch (e) {
+    // 临时网络错误或接口抖动：不要停止轮询，退避重试几次（避免授权已完成却拿不到结果）
+    pollErrors += 1
+    const msg = e instanceof Error ? e.message : String(e)
+    if (pollErrors <= 6) {
+      pollStatus.value = `连接 GitHub 失败，正在重试（${pollErrors}/6）：${msg}`
+      schedulePoll(code)
+    } else {
+      pollStatus.value = `连接 GitHub 失败：${msg}。请检查网络后点击「重新获取授权码」`
+    }
+    return
+  }
+  pollErrors = 0
+  if (res.status === 'ok') {
+    stopPoll()
+    authOpen.value = false
+    message.success(`GitHub 登录成功：${gh.account?.login || ''}`)
+    return
+  }
+  if (res.status === 'pending') {
+    pollStatus.value = '等待浏览器中确认授权…'
+    schedulePoll(code)
+    return
+  }
+  if (res.status === 'slow_down') {
+    pollIntervalMs += 5000
+    pollStatus.value = 'GitHub 要求降低轮询频率，继续等待…'
+    schedulePoll(code)
+    return
+  }
+  stopPoll()
+  if (res.status === 'expired') pollStatus.value = '授权码已过期，请点击「重新获取授权码」'
+  else if (res.status === 'denied') pollStatus.value = '已取消 GitHub 授权'
+  else pollStatus.value = res.message || 'GitHub 登录失败，请重试'
+}
+
+async function startDevice() {
+  if (starting.value) return
+  starting.value = true
+  pollStatus.value = ''
+  pollErrors = 0
+  stopPoll()
+  try {
+    const cid = clientIdInput.value.trim()
+    if (cid && cid !== gh.clientId) await gh.saveClientId(cid)
+    const res = await gh.startDevice(cid || gh.clientId || undefined)
+    deviceCode.value = res.device_code
+    userCode.value = res.user_code
+    verifyUrl.value = res.verification_uri || 'https://github.com/login/device'
+    pollIntervalMs = Math.max(5, res.interval || 5) * 1000
+    pollStatus.value = '等待浏览器中确认授权…'
+    try {
+      await navigator.clipboard.writeText(res.user_code)
+    } catch {
+      /* ignore */
+    }
+    try {
+      await open(verifyUrl.value)
+    } catch {
+      /* 用户可手动打开链接 */
+    }
+    schedulePoll(res.device_code)
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e))
   } finally {
-    sending.value = false
+    starting.value = false
   }
 }
 
-function setDigitEl(el: unknown, index: number) {
-  const node = el as HTMLInputElement | null
-  if (node) digitRefs.value[index] = node
-}
-
-function onDigit(index: number, event: Event) {
-  const input = event.target as HTMLInputElement
-  const value = input.value.replace(/\D/g, '').slice(-1)
-  digits.value[index] = value
-  if (value && index < 3) digitRefs.value[index + 1]?.focus()
-  if (digits.value.every((d) => d)) void finishVerify()
-}
-
-function onDigitKey(index: number, event: KeyboardEvent) {
-  if (event.key === 'Backspace' && !digits.value[index] && index > 0) {
-    digits.value[index - 1] = ''
-    digitRefs.value[index - 1]?.focus()
-  }
-}
-
-function onDigitPaste(event: ClipboardEvent) {
-  const text = event.clipboardData?.getData('text') || ''
-  const nums = text.replace(/\D/g, '').slice(0, 4).split('')
-  if (nums.length < 4) return
-  event.preventDefault()
-  digits.value = [nums[0], nums[1], nums[2], nums[3]]
-  digitRefs.value[3]?.focus()
-  void finishVerify()
-}
-
-async function finishVerify() {
-  if (!verifyOpen.value || cloud.busy || tab.value === 'login') return
-  const code = verifyCode.value
-  if (code.length !== 4) {
-    message.warning('请输入 4 位验证码')
-    return
-  }
+async function loginWithToken() {
+  if (tokenBusy.value) return
+  tokenBusy.value = true
   try {
-    if (tab.value === 'register') {
-      await cloud.register(username.value.trim(), password.value, { code })
-      verifyOpen.value = false
-      authOpen.value = false
-      message.success('注册成功，已自动登录')
-      return
-    }
-    await cloud.resetPassword(username.value.trim(), password.value, code)
-    password.value = ''
-    verifyOpen.value = false
-    tab.value = 'login'
-    message.success('密码已重置，请登录')
+    const user = await gh.loginWithToken(tokenInput.value)
+    authOpen.value = false
+    message.success(`GitHub 登录成功：${user.login}`)
   } catch (e) {
-    message.error(String(e))
+    message.error(e instanceof Error ? e.message : String(e))
+  } finally {
+    tokenBusy.value = false
   }
 }
 
 async function logout() {
-  await cloud.logout()
+  await gh.logout()
   centerOpen.value = false
-  message.success('已退出登录')
+  message.success('已退出 GitHub 登录')
 }
 </script>
 
@@ -219,13 +182,13 @@ async function logout() {
   <button
     type="button"
     class="account-btn"
-    :class="{ on: cloud.loggedIn, compact }"
-    :title="cloud.loggedIn ? `${cloud.user?.username}` : '登录账号（可选）'"
+    :class="{ on: loggedIn, compact }"
+    :title="loggedIn ? `GitHub：${gh.account?.login}` : 'GitHub 登录（可选）'"
     @click="openAccount"
   >
-    <span v-if="cloud.loggedIn" class="avatar-wrap">
+    <span v-if="loggedIn" class="avatar-wrap">
       <span class="avatar">
-        <img v-if="cloud.avatar" :src="cloud.avatar" alt="" class="avatar-img" />
+        <img v-if="gh.account?.avatar_url" :src="gh.account.avatar_url" alt="" class="avatar-img" />
         <template v-else>{{ initial }}</template>
       </span>
     </span>
@@ -233,100 +196,72 @@ async function logout() {
       <NIcon :size="18"><PersonOutline /></NIcon>
     </span>
     <span v-if="!compact" class="account-name">
-      <span class="account-name-text">{{ cloud.loggedIn ? cloud.user?.nickname || cloud.user?.username : '登录' }}</span>
+      <span class="account-name-text">{{ loggedIn ? gh.account?.name || gh.account?.login : 'GitHub 登录' }}</span>
     </span>
   </button>
 
   <NModal v-model:show="authOpen" :auto-focus="false" :trap-focus="false" :z-index="4200">
     <div class="auth-card">
       <button type="button" class="auth-close" @click="authOpen = false">×</button>
-      <div v-if="tab !== 'reset'" class="auth-mark">
+      <div class="auth-mark">
         <NIcon :size="22"><FlashOutline /></NIcon>
       </div>
-      <h2>{{ title }}</h2>
+      <h2>GitHub 登录</h2>
+      <p class="auth-desc">登录 GitHub 后可用于跨设备同步（可选），所有本地功能不登录也能正常使用。</p>
 
-      <div class="auth-row">
-        <label>邮箱</label>
-        <button v-if="tab === 'register'" type="button" class="link" @click="tab = 'login'">已有账号？登录</button>
+      <div class="seg">
+        <button type="button" :class="{ on: mode === 'device' }" @click="mode = 'device'">GitHub 授权登录</button>
+        <button type="button" :class="{ on: mode === 'token' }" @click="mode = 'token'">Personal Access Token</button>
       </div>
-      <NInput
-        v-model:value="username"
-        size="large"
-        :placeholder="tab === 'login' ? '邮箱或用户名' : '请输入邮箱'"
-        class="auth-input"
-      />
 
-      <label class="auth-label">密码</label>
-      <NInput
-        v-model:value="password"
-        size="large"
-        type="password"
-        show-password-on="click"
-        :placeholder="tab === 'login' ? '请输入密码' : '至少 8 位字母、数字或特殊字符组合'"
-        class="auth-input"
-        @keyup.enter="submit"
-      />
+      <template v-if="mode === 'device'">
+        <label class="auth-label">
+          OAuth App Client ID
+          <span class="auth-hint">首次使用需填写，之后自动记住</span>
+        </label>
+        <NInput v-model:value="clientIdInput" placeholder="例如 Ov23li..." class="auth-input" />
+        <p class="auth-tip">
+          在 GitHub → Settings → Developer settings → OAuth Apps 新建应用即可拿到 Client ID（Device Flow 不需要回调地址）。
+        </p>
 
-      <template v-if="tab === 'register' && localRegistration">
-        <label class="auth-label">确认密码</label>
-        <NInput
-          v-model:value="confirmPassword"
-          size="large"
-          type="password"
-          show-password-on="click"
-          placeholder="请再次输入密码"
-          class="auth-input"
-          :status="confirmPassword && password !== confirmPassword ? 'error' : undefined"
-          @keyup.enter="submit"
-        />
+        <template v-if="userCode">
+          <div class="device-box">
+            <span class="device-label">在浏览器中输入以下授权码</span>
+            <strong class="device-code">{{ userCode }}</strong>
+            <div class="device-actions">
+              <NButton size="small" @click="copyCode">复制授权码</NButton>
+              <NButton size="small" type="primary" secondary @click="openVerify">打开授权页面</NButton>
+            </div>
+            <p class="device-status">{{ pollStatus }}</p>
+          </div>
+          <NButton block secondary :loading="starting" @click="startDevice">重新获取授权码</NButton>
+        </template>
+        <NButton v-else class="auth-submit" size="large" type="primary" block :loading="starting" @click="startDevice">
+          使用 GitHub 授权登录
+        </NButton>
       </template>
 
-      <NButton class="auth-submit" size="large" type="primary" block :loading="cloud.busy || sending" @click="submit">
-        {{ tab === 'login' ? '登录' : tab === 'register' && localRegistration ? '注册' : '发送验证码' }}
-      </NButton>
-
-      <div v-if="tab === 'login'" class="auth-foot">
-        <span>还没有账号？<button type="button" class="link" @click="tab = 'register'">注册</button></span>
-        <button type="button" class="link" @click="tab = 'reset'">忘记密码</button>
-      </div>
-      <p v-else-if="tab === 'register'" class="auth-terms">
-        注册账户即表示您同意我们的
-        <a href="#" @click.prevent="termsOpen = true">《服务条款》</a>。
-      </p>
-      <p v-else class="auth-foot">
-        <button type="button" class="link" @click="tab = 'login'">返回登录</button>
-      </p>
-    </div>
-  </NModal>
-
-  <NModal v-model:show="verifyOpen" :auto-focus="false" :trap-focus="false" :z-index="4300">
-    <div class="verify-card">
-      <button type="button" class="auth-close" @click="verifyOpen = false">×</button>
-      <h3>验证您的电子邮箱</h3>
-      <p class="verify-mail">{{ username.trim() }}</p>
-      <div class="verify-digits">
-        <input
-          v-for="(_, index) in digits"
-          :key="index"
-          :ref="(el) => setDigitEl(el, index)"
-          class="verify-box"
-          maxlength="1"
-          inputmode="numeric"
-          autocomplete="one-time-code"
-          :value="digits[index]"
-          @input="onDigit(index, $event)"
-          @keydown="onDigitKey(index, $event)"
-          @paste="onDigitPaste"
+      <template v-else>
+        <label class="auth-label">Personal Access Token</label>
+        <NInput
+          v-model:value="tokenInput"
+          type="password"
+          show-password-on="click"
+          placeholder="ghp_... 或 github_pat_..."
+          class="auth-input"
+          @keyup.enter="loginWithToken"
         />
-      </div>
-      <button type="button" class="link resend" :disabled="countdown > 0 || sending" @click="sendCode">
-        {{ countdown > 0 ? `${countdown}秒后重新发送` : '重新发送' }}
-      </button>
+        <p class="auth-tip">
+          Token 只保存在本机加密存储中；建议使用 Fine-grained Token，只授权同步用的私有仓库 Contents 读写权限。
+        </p>
+        <NButton class="auth-submit" size="large" type="primary" block :loading="tokenBusy" @click="loginWithToken">
+          使用 Token 登录
+        </NButton>
+      </template>
     </div>
   </NModal>
 
   <AccountCenter v-model:show="centerOpen" @logout="logout" />
-  <TermsModal v-model:show="termsOpen" />
 </template>
 
 <style scoped>
@@ -360,19 +295,6 @@ async function logout() {
   flex-shrink: 0;
 }
 
-.account-name {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.account-name-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .avatar {
   width: 32px;
   height: 32px;
@@ -385,15 +307,12 @@ async function logout() {
   font-size: 13px;
   font-weight: 700;
   flex-shrink: 0;
+  overflow: hidden;
 }
 
 .avatar.guest {
   background: var(--xb-primary-soft);
   color: var(--xb-text-secondary);
-}
-
-.avatar {
-  overflow: hidden;
 }
 
 .avatar-img {
@@ -408,22 +327,25 @@ async function logout() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
 }
 
-.auth-card,
-.verify-card {
-  position: relative;
-  background: var(--xb-surface);
-  color: var(--xb-text);
-  box-shadow: var(--xb-shadow-lg);
+.account-name-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .auth-card {
-  width: min(420px, 92vw);
+  position: relative;
+  width: min(440px, 92vw);
   max-height: 92vh;
   overflow-y: auto;
   padding: 28px 32px 24px;
   border-radius: 14px;
+  background: var(--xb-surface);
+  color: var(--xb-text);
+  box-shadow: var(--xb-shadow-lg);
 }
 
 .auth-close {
@@ -450,113 +372,113 @@ async function logout() {
 }
 
 .auth-card h2 {
-  margin: 0 0 22px;
+  margin: 0 0 8px;
   text-align: center;
   font-size: 18px;
   font-weight: 700;
 }
 
-.auth-row {
+.auth-desc {
+  margin: 0 0 16px;
+  text-align: center;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--xb-text-muted);
+}
+
+.seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  background: var(--xb-surface-inset);
+}
+
+.seg button {
+  border: 0;
+  background: transparent;
+  color: var(--xb-text-secondary);
+  font-size: 12.5px;
+  padding: 7px 6px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.seg button.on {
+  background: var(--xb-surface);
+  color: var(--xb-text);
+  font-weight: 650;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.auth-label {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 6px;
+  align-items: baseline;
+  gap: 6px;
+  margin: 10px 0 6px;
   font-size: 13px;
   font-weight: 600;
 }
 
-.auth-label {
-  display: block;
-  margin: 14px 0 6px;
-  font-size: 13px;
-  font-weight: 600;
+.auth-hint {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--xb-text-muted);
 }
 
 .auth-input {
   width: 100%;
 }
 
+.auth-tip {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--xb-text-muted);
+}
+
 .auth-submit {
-  margin-top: 20px;
+  margin-top: 18px;
   height: 42px;
   font-weight: 650;
 }
 
-.auth-foot {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 16px;
-  font-size: 13px;
-  color: var(--xb-text-secondary);
+.device-box {
+  margin: 16px 0 12px;
+  padding: 14px 16px;
+  border: 1px dashed var(--xb-border);
+  border-radius: 12px;
+  text-align: center;
+  background: var(--xb-surface-inset);
 }
 
-.auth-terms {
-  margin: 14px 0 0;
+.device-label {
+  display: block;
   font-size: 12px;
   color: var(--xb-text-muted);
-  text-align: center;
 }
 
-.auth-terms a,
-.link {
-  border: 0;
-  background: none;
-  color: var(--xb-primary);
-  font-weight: 650;
-  cursor: pointer;
-  padding: 0;
-  text-decoration: none;
-}
-
-.link:disabled {
-  cursor: default;
-  opacity: 0.8;
-}
-
-.verify-card {
-  width: min(360px, 90vw);
-  padding: 36px 28px 28px;
-  border-radius: 14px;
-  text-align: center;
-}
-
-.verify-card h3 {
-  margin: 0 0 8px;
-  font-size: 18px;
-}
-
-.verify-mail {
-  margin: 0 0 22px;
-  font-size: 13px;
-  color: var(--xb-text-muted);
-}
-
-.verify-digits {
-  display: flex;
-  justify-content: center;
-  gap: 12px;
-}
-
-.verify-box {
-  width: 52px;
-  height: 52px;
-  border: 1px solid var(--xb-border);
-  border-radius: 10px;
-  text-align: center;
-  font-size: 22px;
-  font-weight: 700;
-  outline: none;
-  background: var(--xb-surface);
+.device-code {
+  display: block;
+  margin: 8px 0 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 24px;
+  letter-spacing: 3px;
+  user-select: all;
   color: var(--xb-text);
 }
 
-.verify-box:focus {
-  border-color: var(--xb-primary);
-  box-shadow: 0 0 0 3px var(--xb-primary-soft);
+.device-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
 }
 
-.resend {
-  margin-top: 18px;
-  font-size: 13px;
+.device-status {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--xb-text-secondary);
 }
 </style>

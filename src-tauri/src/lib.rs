@@ -3,6 +3,7 @@ mod ai;
 mod crypto;
 mod database;
 mod db_tunnel;
+mod github_sync;
 mod local_upload;
 mod notes_storage;
 mod ops;
@@ -193,25 +194,10 @@ pub fn run() {
             ai::commands::ai_chat,
             ai::commands::ai_test_connection,
             ai::commands::ai_list_models,
-            // 个人中心: 连接配置 / 账号 / 设备 / 套餐 / 云同步
+            // 连接配置 / 本地图床 / 本地笔记
             account::profiles::load_profiles,
-            account::profiles::profiles_set_owner,
             account::profiles::save_profile,
             account::profiles::delete_profile,
-            account::auth::cloud_send_code,
-            account::auth::cloud_register,
-            account::auth::cloud_reset_password,
-            account::auth::cloud_change_password,
-            account::auth::cloud_delete_account,
-            account::auth::cloud_login,
-            account::auth::cloud_logout,
-            account::auth::cloud_me,
-            account::devices::cloud_list_devices,
-            account::devices::cloud_revoke_device,
-            account::devices::cloud_list_login_logs,
-            account::profile_sync::sync_profiles,
-            account::cloud_misc::cloud_notes_pull,
-            account::cloud_misc::cloud_notes_push,
             account::cloud_misc::cloud_latest_release,
             updater::download_app_update,
             updater::cancel_app_update,
@@ -223,6 +209,17 @@ pub fn run() {
             notes_storage::notes_load_local,
             notes_storage::notes_save_local,
             notes_storage::notes_get_file,
+            // GitHub 登录（Device Flow / PAT）与私有仓库加密同步
+            github_sync::github_get_client_id,
+            github_sync::github_set_client_id,
+            github_sync::github_device_start,
+            github_sync::github_device_poll,
+            github_sync::github_login_token,
+            github_sync::github_get_account,
+            github_sync::github_logout,
+            github_sync::github_sync_get_config,
+            github_sync::github_sync_set_config,
+            github_sync::github_sync_run,
             // 软件服务与环境管理
             software::catalog::list_software_catalog,
             software::catalog::install_software,

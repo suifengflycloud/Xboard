@@ -5,11 +5,9 @@ import {
   listenSshOutput,
   loadProfiles,
   saveProfile,
-  setProfileOwner,
   type ConnectionProfile,
   type ProfileType,
 } from '@/api'
-import { useCloudStore } from '@/stores/cloud'
 import type { DbEngine } from '@/utils/connectionKinds'
 import { mergeSshExtras, type SshExtras } from '@/utils/sshConfig'
 
@@ -330,9 +328,8 @@ export const useSessionsStore = defineStore('sessions', () => {
     if (!id || pendingOpenId.value === id) pendingOpenId.value = null
   }
 
-  async function reloadProfiles(owner?: string) {
+  async function reloadProfiles() {
     const data = await loadProfiles()
-    if (owner && String(useCloudStore().user?.id) !== owner) return
     ftpProfiles.value = data.ftp.map(toFtpProfile)
     mysqlProfiles.value = data.mysql.map(toMysqlProfile)
     redisProfiles.value = data.redis.map(toRedisProfile)
@@ -353,21 +350,6 @@ export const useSessionsStore = defineStore('sessions', () => {
     activeRedisTabId.value = null
   }
 
-  async function bindAccount(ownerId: string | null) {
-    const owner = ownerId?.trim() || ''
-    clearProfileState()
-    try {
-      const data = await setProfileOwner(owner)
-      ftpProfiles.value = data.ftp.map(toFtpProfile)
-      mysqlProfiles.value = data.mysql.map(toMysqlProfile)
-      redisProfiles.value = data.redis.map(toRedisProfile)
-      extraProfiles.value = (data.extra ?? []).map(toExtraProfile)
-    } catch {
-      /* 切换失败时保持已清空状态 */
-    }
-    loaded.value = true
-  }
-
   async function init() {
     if (loaded.value) return
     try {
@@ -378,21 +360,11 @@ export const useSessionsStore = defineStore('sessions', () => {
     }
   }
 
-  function notifyCloud() {
-    import('@/stores/cloud')
-      .then(({ useCloudStore }) => {
-        const cloud = useCloudStore()
-        if (cloud.loggedIn && cloud.dataMode === 'cloud') void cloud.syncAll().catch(() => {})
-      })
-      .catch(() => {})
-  }
-
   async function persist(
     profile: FtpProfile | MysqlProfile | RedisProfile | ExtraProfile,
     type: ProfileType,
   ) {
     await saveProfile(toConnectionProfile(profile, type))
-    notifyCloud()
   }
 
   async function addFtpProfile(partial?: Partial<FtpProfile>) {
@@ -463,7 +435,6 @@ export const useSessionsStore = defineStore('sessions', () => {
   async function removeExtraProfile(id: string) {
     extraProfiles.value = extraProfiles.value.filter((p) => p.id !== id)
     await deleteProfile(id)
-    notifyCloud()
   }
 
   async function updateRedisProfile(profile: RedisProfile) {
@@ -487,7 +458,6 @@ export const useSessionsStore = defineStore('sessions', () => {
       }
     }
     await deleteProfile(id)
-    notifyCloud()
   }
 
   async function removeRedisProfile(id: string) {
@@ -497,7 +467,6 @@ export const useSessionsStore = defineStore('sessions', () => {
       activeRedisTabId.value = redisTabs.value[0]?.id ?? null
     }
     await deleteProfile(id)
-    notifyCloud()
   }
 
   async function saveProfileFromView(type: 'ftp' | 'mysql' | 'mariadb', profile: FtpProfile | MysqlProfile) {
@@ -868,7 +837,6 @@ export const useSessionsStore = defineStore('sessions', () => {
     startFtpBridge,
     init,
     reloadProfiles,
-    bindAccount,
     addFtpProfile,
     addMysqlProfile,
     addRedisProfile,

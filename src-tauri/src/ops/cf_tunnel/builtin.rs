@@ -1,11 +1,5 @@
 use super::cloudflare::{CloudflareClient, CloudflareCredentials};
-use crate::account::request_json;
-use parking_lot::Mutex;
-use reqwest::Method;
 use serde::{Deserialize, Serialize};
-use std::time::{Duration, Instant};
-
-const CACHE_TTL: Duration = Duration::from_secs(300);
 
 // 本地 Cloudflare 配置（不需要登录账号）：保存在本机加密 vault 中
 const LOCAL_TOKEN_KEY: &str = "cf_api_token";
@@ -160,7 +154,6 @@ pub async fn save_local_config(
     if let Some(acc) = status.account_id.clone() {
         let _ = crate::crypto::vault_set(LOCAL_ACCOUNT_KEY.to_string(), acc);
     }
-    *CACHE.lock() = None;
     Ok(LocalCfConfigView {
         configured: true,
         domain,
@@ -177,27 +170,10 @@ pub fn clear_local_config() -> Result<(), String> {
     ] {
         let _ = crate::crypto::vault_remove(key.to_string());
     }
-    *CACHE.lock() = None;
     Ok(())
 }
 
-#[derive(Debug, Clone, Deserialize)]
-struct RemoteCreds {
-    domain: String,
-    zone_id: String,
-    account_id: Option<String>,
-    api_token: String,
-}
-
-struct DomainCache {
-    loaded_at: Instant,
-    items: Vec<DomainOption>,
-}
-
-static CACHE: Mutex<Option<DomainCache>> = Mutex::new(None);
-
 pub async fn list_domain_options() -> Result<Vec<DomainOption>, String> {
-    // 优先使用本机配置的 Cloudflare 账号（不需要登录）
     if let Some(cfg) = local_config() {
         return Ok(vec![DomainOption {
             id: 0,
@@ -206,47 +182,12 @@ pub async fn list_domain_options() -> Result<Vec<DomainOption>, String> {
             is_default: true,
         }]);
     }
-    {
-        let guard = CACHE.lock();
-        if let Some(cache) = guard.as_ref() {
-            if cache.loaded_at.elapsed() < CACHE_TTL && !cache.items.is_empty() {
-                return Ok(cache.items.clone());
-            }
-        }
-    }
-    let items: Vec<DomainOption> =
-        request_json(Method::GET, "/api/cloud/tunnel/domains", None, None)
-            .await
-            .map_err(|_| "尚未配置内网穿透：请在穿透页面填写 Cloudflare API Token 与域名".to_string())?;
-    if items.is_empty() {
-        return Err("尚未配置内网穿透：请在穿透页面填写 Cloudflare API Token 与域名".into());
-    }
-    *CACHE.lock() = Some(DomainCache {
-        loaded_at: Instant::now(),
-        items: items.clone(),
-    });
-    Ok(items)
+    Err("尚未配置内网穿透：请在穿透页面填写 Cloudflare API Token 与域名".into())
 }
 
-pub async fn load_credentials(id: Option<u64>) -> Result<CloudflareCredentials, String> {
-    // 优先使用本机配置的 Cloudflare 凭据（不需要登录账号）
+pub async fn load_credentials(_id: Option<u64>) -> Result<CloudflareCredentials, String> {
     if let Some(cfg) = local_config() {
         return Ok(cfg);
     }
-    let _ = id;
-    // 回退：已登录时使用云端穿透服务提供的凭据
-    let token = crate::account::stored_cloud_token()?;
-    let path = match id {
-        Some(v) => format!("/api/cloud/tunnel/credentials?id={v}"),
-        None => "/api/cloud/tunnel/credentials".to_string(),
-    };
-    let creds: RemoteCreds = request_json(Method::GET, &path, Some(&token), None)
-        .await
-        .map_err(|_| "穿透服务暂不可用，请稍后重试".to_string())?;
-    Ok(CloudflareCredentials {
-        api_token: creds.api_token,
-        zone_id: creds.zone_id,
-        domain: creds.domain,
-        account_id: creds.account_id,
-    })
+    Err("尚未配置内网穿透：请在穿透页面填写 Cloudflare API Token 与域名".into())
 }

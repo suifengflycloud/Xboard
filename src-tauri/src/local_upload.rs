@@ -45,7 +45,7 @@ pub fn image_bed_get_dir() -> String {
     uploads_dir().to_string_lossy().to_string()
 }
 
-fn is_image_file(name: &str) -> bool {
+pub(crate) fn is_image_file(name: &str) -> bool {
     matches!(
         name.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str(),
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "ico" | "avif"
@@ -120,7 +120,7 @@ pub fn init_on_startup() {
     let _ = ensure_server();
 }
 
-fn is_safe_name(name: &str) -> bool {
+pub(crate) fn is_safe_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 120
         && name

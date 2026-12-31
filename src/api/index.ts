@@ -350,6 +350,84 @@ export function imageBedGetDir(): Promise<string> {
   return invoke('image_bed_get_dir')
 }
 
+// ---- GitHub 登录（Device Flow / PAT）与私有仓库加密同步 ----
+export interface GithubUser {
+  login: string
+  name: string
+  avatar_url: string
+}
+
+export interface GithubDeviceStart {
+  device_code: string
+  user_code: string
+  verification_uri: string
+  expires_in: number
+  interval: number
+}
+
+export interface GithubDevicePoll {
+  status: 'pending' | 'slow_down' | 'expired' | 'denied' | 'error' | 'ok'
+  user: GithubUser | null
+  message: string
+}
+
+export interface GithubSyncConfig {
+  repo: string
+  branch: string
+  path: string
+  has_passphrase: boolean
+  last_sync: string
+}
+
+export interface GithubSyncSummary {
+  profiles: number
+  notes: number
+  images_uploaded: number
+  images_downloaded: number
+  last_sync: string
+  message: string
+}
+
+export function githubGetClientId(): Promise<string> {
+  return invoke('github_get_client_id')
+}
+
+export function githubSetClientId(clientId: string): Promise<string> {
+  return invoke('github_set_client_id', { clientId })
+}
+
+export function githubDeviceStart(clientId?: string | null): Promise<GithubDeviceStart> {
+  return invoke('github_device_start', { clientId: clientId || null })
+}
+
+export function githubDevicePoll(clientId: string | null, deviceCode: string): Promise<GithubDevicePoll> {
+  return invoke('github_device_poll', { clientId, deviceCode })
+}
+
+export function githubLoginToken(token: string): Promise<GithubUser> {
+  return invoke('github_login_token', { token })
+}
+
+export function githubGetAccount(): Promise<GithubUser | null> {
+  return invoke('github_get_account')
+}
+
+export function githubLogout(): Promise<void> {
+  return invoke('github_logout')
+}
+
+export function githubSyncGetConfig(): Promise<GithubSyncConfig> {
+  return invoke('github_sync_get_config')
+}
+
+export function githubSyncSetConfig(repo: string, branch: string, path: string): Promise<GithubSyncConfig> {
+  return invoke('github_sync_set_config', { repo, branch, path })
+}
+
+export function githubSyncRun(passphrase?: string | null): Promise<GithubSyncSummary> {
+  return invoke('github_sync_run', { passphrase: passphrase || null })
+}
+
 export function imageBedSetDir(path?: string | null): Promise<string> {
   return invoke('image_bed_set_dir', { path: path || null })
 }
@@ -1200,89 +1278,12 @@ export function loadProfiles(): Promise<ProfilesPayload> {
   return invoke('load_profiles')
 }
 
-export function setProfileOwner(ownerId: string): Promise<ProfilesPayload> {
-  return invoke('profiles_set_owner', { ownerId })
-}
-
 export function saveProfile(profile: ConnectionProfile): Promise<void> {
   return invoke('save_profile', { profile })
 }
 
 export function deleteProfile(id: string): Promise<void> {
   return invoke('delete_profile', { id })
-}
-
-export interface CloudUser {
-  id: number
-  username: string
-  nickname?: string | null
-  token: string
-}
-
-export function cloudSendCode(email: string, purpose: 'register' | 'reset'): Promise<void> {
-  return invoke('cloud_send_code', { email, purpose })
-}
-
-export function cloudResetPassword(email: string, password: string, code: string): Promise<void> {
-  return invoke('cloud_reset_password', { email, password, code })
-}
-
-export function cloudChangePassword(token: string, password: string): Promise<void> {
-  return invoke('cloud_change_password', { token, password })
-}
-
-export function cloudDeleteAccount(token: string): Promise<void> {
-  return invoke('cloud_delete_account', { token })
-}
-
-export type RegistrationProof = { confirmPassword: string } | { code: string }
-
-export function cloudRegister(username: string, password: string, proof: RegistrationProof): Promise<CloudUser> {
-  return invoke('cloud_register', { username, password, ...proof })
-}
-
-export function cloudLogin(username: string, password: string): Promise<CloudUser> {
-  return invoke('cloud_login', { username, password })
-}
-
-export function cloudLogout(token: string): Promise<void> {
-  return invoke('cloud_logout', { token })
-}
-
-export function cloudMe(token: string): Promise<CloudUser> {
-  return invoke('cloud_me', { token })
-}
-
-export interface CloudDevice {
-  id: string
-  name: string
-  platform: string
-  last_seen?: string | null
-  current: boolean
-  ip?: string | null
-  location?: string | null
-}
-
-export function cloudListDevices(token: string): Promise<CloudDevice[]> {
-  return invoke('cloud_list_devices', { token })
-}
-
-export function cloudRevokeDevice(token: string, deviceId: string): Promise<boolean> {
-  return invoke('cloud_revoke_device', { token, deviceId })
-}
-
-export interface CloudLoginLog {
-  id: number
-  action: string
-  device_name: string
-  platform: string
-  ip?: string | null
-  location?: string | null
-  created_at: string
-}
-
-export function cloudListLoginLogs(token: string, limit?: number): Promise<CloudLoginLog[]> {
-  return invoke('cloud_list_login_logs', { token, limit })
 }
 
 export interface WeChatInfo {
@@ -1539,10 +1540,6 @@ export function listenSoftInstallProgress(
   return listen<SoftInstallProgress>('soft-install-progress', (event) => handler(event.payload))
 }
 
-export function syncProfiles(token: string, owner: string, passphrase?: string): Promise<number> {
-  return invoke('sync_profiles', { token, owner, passphrase })
-}
-
 export interface CloudNote {
   id: string
   title: string
@@ -1552,14 +1549,6 @@ export interface CloudNote {
   updated_ms: number
   kind: 'doc' | 'markdown' | 'mind' | 'flow' | 'sheet' | 'board' | 'folder'
   parent_id: string
-}
-
-export function cloudNotesPull(token: string): Promise<CloudNote[]> {
-  return invoke('cloud_notes_pull', { token })
-}
-
-export function cloudNotesPush(token: string, notes: CloudNote[]): Promise<number> {
-  return invoke('cloud_notes_push', { token, notes })
 }
 
 export function notesGetDir(): Promise<string> {
@@ -2036,13 +2025,16 @@ export const api = {
   loadProfiles,
   saveProfile,
   deleteProfile,
-  cloudSendCode,
-  cloudResetPassword,
-  cloudRegister,
-  cloudLogin,
-  cloudLogout,
-  cloudMe,
-  syncProfiles,
+  githubGetClientId,
+  githubSetClientId,
+  githubDeviceStart,
+  githubDevicePoll,
+  githubLoginToken,
+  githubGetAccount,
+  githubLogout,
+  githubSyncGetConfig,
+  githubSyncSetConfig,
+  githubSyncRun,
   aiChat,
   aiTestConnection,
   aiListModels,
