@@ -5,19 +5,10 @@ use serde::{Deserialize, Serialize};
 
 const CF_API_BASE: &str = "https://api.cloudflare.com/client/v4";
 
-#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 struct CfResponse<T> {
     success: bool,
-    errors: Option<Vec<CfError>>,
     result: Option<T>,
-}
-
-#[allow(dead_code)]
-#[derive(Debug, Deserialize)]
-struct CfError {
-    code: Option<i64>,
-    message: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -30,7 +21,6 @@ pub struct CloudflareCredentials {
 }
 
 #[derive(Debug, Serialize)]
-#[allow(dead_code)]
 pub struct CloudflareConfigStatus {
     pub zone_ok: bool,
     pub dns_ok: bool,
@@ -398,7 +388,6 @@ pub async fn delete_dns(client: &CloudflareClient, record_id: &str) -> Result<()
     Ok(())
 }
 
-#[allow(dead_code)]
 pub async fn verify_config(creds: &CloudflareCredentials) -> CloudflareConfigStatus {
     let client = CloudflareClient::new(&creds.api_token, &creds.zone_id);
     let mut zone_ok = false;

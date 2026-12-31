@@ -132,11 +132,6 @@ pub fn installed_package_ids(refresh: bool) -> HashSet<String> {
     }
 }
 
-#[allow(dead_code)]
-pub fn is_package_installed(package_id: &str, refresh: bool) -> bool {
-    installed_package_ids(refresh).contains(package_id)
-}
-
 pub fn run_winget(args: &[&str]) -> Result<String, String> {
     if !cfg!(windows) {
         return Err("当前系统不支持 winget".into());

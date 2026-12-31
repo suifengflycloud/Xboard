@@ -28,14 +28,6 @@ export function markOnboardingDone(): void {
   }
 }
 
-export function resetOnboarding(): void {
-  try {
-    localStorage.removeItem(ONBOARDING_DONE_KEY)
-  } catch {
-    /* ignore */
-  }
-}
-
 export function registerOnboardingHost(host: NonNullable<typeof tourHost>): () => void {
   tourHost = host
   return () => {

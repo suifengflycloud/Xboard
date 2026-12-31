@@ -1,5 +1,4 @@
 import type { ApiTab, BodyKind, HttpMethod, KvFieldKind, KvRow } from '@/stores/apiTester'
-import { createTab } from '@/stores/apiTester'
 
 const METHODS: HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 
@@ -379,8 +378,4 @@ export function toExportMarkdown(tab: ApiTab, finalUrl: string, headers: KvRow[]
     '```',
     '',
   ].join('\n')
-}
-
-export function blankFromPartial(partial: Partial<ApiTab>) {
-  return createTab(partial)
 }

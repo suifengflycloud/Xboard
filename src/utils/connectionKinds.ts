@@ -60,19 +60,6 @@ export const ENGINE_METAS: EngineMeta[] = [
   { id: 'redis', name: 'Redis', defaultPort: 6379, defaultUser: '', defaultPassword: '', defaultDb: '0', connectable: true, color: '#d82c20' },
 ]
 
-export const VENDORS: VendorMeta[] = [
-  { id: 'aliyun', name: '阿里云' },
-  { id: 'tencent', name: '腾讯云' },
-  { id: 'huawei', name: '华为云' },
-  { id: 'oceanbase', name: 'OceanBase' },
-  { id: 'aws', name: 'Amazon AWS' },
-  { id: 'azure', name: 'Microsoft Azure' },
-  { id: 'gcp', name: 'Google Cloud' },
-  { id: 'oracle-cloud', name: 'Oracle Cloud' },
-  { id: 'atlas', name: 'MongoDB Atlas' },
-  { id: 'redis-cloud', name: 'Redis Enterprise Cloud' },
-]
-
 export const ENGINE_CARDS: ConnKindCard[] = ENGINE_METAS.map((m) => ({
   id: m.id,
   engine: m.id,

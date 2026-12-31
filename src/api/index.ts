@@ -1300,11 +1300,6 @@ export interface PortProcess {
   state: string
 }
 
-export interface LocalIpInfo {
-  adapter: string
-  ip: string
-}
-
 export function officeDetectWechat(): Promise<WeChatInfo> {
   return invoke('office_detect_wechat')
 }
@@ -1323,14 +1318,6 @@ export function officeListPorts(portFilter?: number | null): Promise<PortProcess
 
 export function officeKillPid(pid: number): Promise<string> {
   return invoke('office_kill_pid', { pid })
-}
-
-export function officeFlushDns(): Promise<string> {
-  return invoke('office_flush_dns')
-}
-
-export function officeLocalIps(): Promise<LocalIpInfo[]> {
-  return invoke('office_local_ips')
 }
 
 export interface NetCheckItem {
@@ -1569,34 +1556,6 @@ export function notesSaveLocal(owner: string, notes: CloudNote[]): Promise<void>
 
 export function notesGetFile(owner: string): Promise<string> {
   return invoke('notes_get_file', { owner })
-}
-
-export interface CloudAd {
-  id: number
-  title: string
-  slot: string
-  content: string
-  link: string
-  image: string
-}
-
-// 隐私：以下函数保留导出以兼容既有调用方，但不再向 xboard.com.cn 或任何远端服务发送数据。
-export async function trackDesktopVisit(_payload: {
-  path: string
-  page: string
-  referrer?: string
-  username?: string
-}): Promise<boolean> {
-  return false
-}
-
-export async function cloudTrackAdClick(_adId: number, _source = 'client'): Promise<void> {
-  /* 已禁用：不再上报广告点击 */
-}
-
-export async function cloudListAds(): Promise<CloudAd[]> {
-  /* 已禁用：不再拉取云端广告 */
-  return []
 }
 
 export function aiChat(
@@ -1838,63 +1797,6 @@ export function listenCiWebhook(handler: (event: CiWebhookHit) => void): Promise
   return listen<CiWebhookHit>('ci-webhook', (event) => handler(event.payload))
 }
 
-export interface PanFile {
-  id: string
-  name: string
-  size: number
-  isDir: boolean
-  token?: string
-}
-
-export interface PanListResult {
-  kind: string
-  shareId: string
-  passToken: string
-  parentId: string
-  files: PanFile[]
-  truncated: boolean
-}
-
-export interface PanListRequest {
-  url: string
-  passcode?: string
-  credential?: string
-  parentId?: string
-  passToken?: string
-}
-
-export interface PanDownloadRequest extends PanListRequest {
-  saveDir: string
-  files: PanFile[]
-}
-
-export interface PanProgress {
-  jobId: string
-  name: string
-  received: number
-  total: number
-  status: 'running' | 'done' | 'error' | 'cancelled' | string
-  message: string
-  path: string
-  credential?: string
-}
-
-export function panList(input: PanListRequest): Promise<PanListResult> {
-  return invoke('pan_list', { req: input })
-}
-
-export function panDownload(input: PanDownloadRequest): Promise<string> {
-  return invoke('pan_download', { req: input })
-}
-
-export function panCancel(id: string): Promise<void> {
-  return invoke('pan_cancel', { id })
-}
-
-export function listenPanProgress(handler: (event: PanProgress) => void): Promise<UnlistenFn> {
-  return listen<PanProgress>('pan-progress', (event) => handler(event.payload))
-}
-
 /** 统一 API 对象，便于批量导入 */
 export const api = {
   getServiceStatus,
@@ -2058,10 +1960,6 @@ export const api = {
   ciWebhookStatus,
   ciFeishuNotify,
   listenCiWebhook,
-  panList,
-  panDownload,
-  panCancel,
-  listenPanProgress,
   softListAll,
   softGetInstallRoot,
   softSetInstallRoot,

@@ -8,16 +8,6 @@
 
 Current version: `2.3.2`
 
-[Website](https://xboard.com.cn/) · [Preview](#preview) · [Download Xboard](https://xboard.com.cn/#download) · [User guide](https://xboard.com.cn/docs) · [Release history](https://xboard.com.cn/changelog) · [Build from source](#build-from-source) · [License](#license)
-
-### Featured sponsors
-
-| [![Mars Cloud](./docs/images/sponsors/mars-cloud-preview.jpg)](https://mars-cloud.cn/)<br>[Mars Cloud](https://mars-cloud.cn/) | [![MaDao Chenggong](./docs/images/sponsors/sms-preview.jpg)](https://sms.mars-coder.cn/)<br>[MaDao Chenggong](https://sms.mars-coder.cn/) | [![AI Shop](./docs/images/sponsors/ai-shop-preview.jpg)](https://aishopx.cn)<br>[AI Shop](https://aishopx.cn) |
-| :---: | :---: | :---: |
-| Cloud servers and application deployment | SMS and email verification services | AI tools such as Codex, GPT, and Cursor |
-
-We thank these sponsors and our [other partners](#partners-and-links) for supporting Xboard.
-
 ---
 
 Xboard keeps your database connections, remote terminals, and HTTP requests in one window. When an API returns stale data, you can replay the request, inspect the cached value in Redis, compare it with the database row, and check the server logs over SSH.
@@ -223,43 +213,3 @@ Each deployment job can specify an HTTP(S) health endpoint and a rollback script
 
 After a successful deployment script, Xboard makes up to five health checks. An HTTP 2xx response indicates success. If deployment or verification fails, Xboard runs the configured rollback script and checks recovery. The release remains marked as failed. Without a rollback script, recovery is manual. Inspect the remote state after interrupted uploads, lost connections, or terminated processes.
 
-## Release notes
-
-See the [changelog](https://xboard.com.cn/changelog) for recent releases and [previous downloads](https://xboard.com.cn/releases) for older installers.
-
-<details>
-<summary>Version 2.0.0 · November 30, 2026</summary>
-
-- Moved automated releases and deployment logs into project settings. A remote webhook service can handle Gitee, GitHub, and GitLab events while the desktop app is closed.
-- Added remote file selection, upload progress, JDK detection, OpenJDK installation, and searchable project logs.
-- Added cloud notes with diagrams, spreadsheets, and whiteboards, plus Cloudflare Tunnel traffic statistics and scheduled website checks.
-- Expanded the admin console with device and activity records, membership quotas, and Feishu notifications.
-- Fixed stale history after sign-out, SQL identifier escaping in grid edits, and production styling issues under Tauri's content security policy.
-
-</details>
-
-## Partners and links
-
-| Image | Project | Services and resources |
-| :---: | --- | --- |
-| [![Mars AI shop](./docs/images/sponsors/mars-ai-preview.jpg)](https://wzyp.cn/shop/mars666) | [Mars AI shop](https://wzyp.cn/shop/mars666) | Purchase channels for Codex, GPT, and Cursor |
-| [![Mars Knowledge Planet](./docs/images/sponsors/planet-preview.jpg)](https://planet.mars-coder.cn/) | [Mars Knowledge Planet](https://planet.mars-coder.cn/) | Member technical sharing and AI resources |
-| [![Taotao Shop](./docs/images/sponsors/taotao-preview.jpg)](https://taotaoshop.cn/) | [Taotao Shop](https://taotaoshop.cn/) | AI services and digital goods |
-| [![PGHub Forum](./docs/images/sponsors/pghub-preview.jpg)](https://pghub.cc) | [PGHub Forum](https://pghub.cc) | Developer community |
-| [![xtunnel](./docs/images/sponsors/xtunnel-preview.jpg)](https://xtunnel.pghub.site/) | [xtunnel](https://xtunnel.pghub.site/) | Intranet penetration and local service access |
-| [![Goofish Butler](./docs/images/sponsors/goofish-preview.jpg)](https://goofish.plus/) | [Goofish Butler](https://goofish.plus/) | Automatic delivery and AI replies for Goofish shops |
-| [![Starimg](./docs/images/sponsors/starimg-preview.jpg)](https://www.starimg.vip/) | [Starimg](https://www.starimg.vip/) | Batch image upload, external links, and CDN acceleration |
-| [![MarsAdmin](./docs/images/sponsors/marsadmin-preview.jpg)](https://marsadmin.cn/) | [MarsAdmin](https://marsadmin.cn/) | Enterprise admin framework · [Documentation](https://marsadmin.cn/docs) |
-| [![Spider Tools](./docs/images/spider-tools.svg)](https://spidertools.cn/#/curl2Request) | [Spider Tools](https://spidertools.cn/#/curl2Request) | cURL request conversion and data collection tools |
-
-## License
-
-Xboard is licensed under the **MIT + NO CLAUDE License (MITNC-1.0)**.
-
-- SPDX identifier: `LicenseRef-MITNC-1.0`
-- Full license text: [LICENSE](LICENSE)
-- Copyright: © 2026 Xboard
-
-The license grants MIT-style rights to use, copy, modify, merge, publish, distribute, sublicense, and sell the Work to everyone except **Excluded Parties** (Anthropic, PBC and its affiliates). Section 2 defines Excluded Parties, reserves all rights against them, and includes an express opt-out from text and data mining. Any license or sublicense granted to an Excluded Party is void. The Work is provided "AS IS" without warranties of any kind.
-
-MITNC-1.0 is not the standard MIT License; the full text in [LICENSE](LICENSE) governs.

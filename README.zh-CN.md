@@ -8,16 +8,6 @@
 
 当前版本：`2.3.2`
 
-[官网](https://xboard.com.cn/) · [项目预览](#项目预览) · [下载 Xboard](https://xboard.com.cn/#download) · [用户文档](https://xboard.com.cn/docs) · [更新日志](https://xboard.com.cn/changelog) · [从源码构建](#从源码构建) · [许可证](#许可证)
-
-### 特别赞助商
-
-| [![火星云服务器](./docs/images/sponsors/mars-cloud-preview.jpg)](https://mars-cloud.cn/)<br>[火星云服务器](https://mars-cloud.cn/) | [![码到成功](./docs/images/sponsors/sms-preview.jpg)](https://sms.mars-coder.cn/)<br>[码到成功](https://sms.mars-coder.cn/) | [![AI 小铺](./docs/images/sponsors/ai-shop-preview.jpg)](https://aishopx.cn)<br>[AI 小铺](https://aishopx.cn) |
-| :---: | :---: | :---: |
-| 云服务器与应用部署 | 手机验证码与邮箱服务 | Codex、GPT、Cursor 等 AI 工具 |
-
-感谢以上赞助商及[其他合作伙伴](#合作伙伴与友情链接)对 Xboard 的支持。
-
 ---
 
 Xboard 将数据库连接、远程终端和 HTTP 请求集中在同一个窗口中。当接口返回过期数据时，你可以重放请求、在 Redis 中检查缓存值、与数据库记录比对，并通过 SSH 查看服务器日志。
@@ -223,43 +213,5 @@ node build.mjs 2.4.0 --arch all --notarize
 
 部署脚本成功后，Xboard 最多执行五次健康检查。HTTP 2xx 响应表示成功。如果部署或验证失败，Xboard 会运行配置的回滚脚本并检查恢复情况，但发布仍会标记为失败。未配置回滚脚本时，需要手动恢复。在上传中断、连接丢失或进程终止后，请检查远端状态。
 
-## 版本说明
 
-近期版本请查看[更新日志](https://xboard.com.cn/changelog)，旧版安装包请查看[历史下载](https://xboard.com.cn/releases)。
 
-<details>
-<summary>2.0.0 版本 · 2026 年 11 月 30 日</summary>
-
-- 将自动发布和部署日志移至项目设置。远程 Webhook 服务可以在桌面应用关闭时处理 Gitee、GitHub 和 GitLab 事件。
-- 新增远程文件选择、上传进度、JDK 检测、OpenJDK 安装和可搜索的项目日志。
-- 新增支持图表、表格和白板的云端笔记，以及 Cloudflare Tunnel 流量统计和定时网站检查。
-- 管理后台新增设备与操作记录、会员配额和飞书通知。
-- 修复退出登录后历史记录未刷新、表格编辑中的 SQL 标识符转义，以及 Tauri 内容安全策略下的生产环境样式问题。
-
-</details>
-
-## 合作伙伴与友情链接
-
-| 图片 | 项目 | 服务与资源 |
-| :---: | --- | --- |
-| [![Mars 专属 AI 小店](./docs/images/sponsors/mars-ai-preview.jpg)](https://wzyp.cn/shop/mars666) | [Mars 专属 AI 小店](https://wzyp.cn/shop/mars666) | Codex、GPT 和 Cursor 购买入口 |
-| [![火星知识星球](./docs/images/sponsors/planet-preview.jpg)](https://planet.mars-coder.cn/) | [火星知识星球](https://planet.mars-coder.cn/) | 会员技术分享与 AI 资源 |
-| [![淘淘小铺](./docs/images/sponsors/taotao-preview.jpg)](https://taotaoshop.cn/) | [淘淘小铺](https://taotaoshop.cn/) | AI 服务与数字商品交易 |
-| [![PGHub 技术论坛](./docs/images/sponsors/pghub-preview.jpg)](https://pghub.cc) | [PGHub 技术论坛](https://pghub.cc) | 开发者技术交流社区 |
-| [![xtunnel](./docs/images/sponsors/xtunnel-preview.jpg)](https://xtunnel.pghub.site/) | [xtunnel](https://xtunnel.pghub.site/) | 内网穿透与本地服务访问 |
-| [![闲鱼超级管家](./docs/images/sponsors/goofish-preview.jpg)](https://goofish.plus/) | [闲鱼超级管家](https://goofish.plus/) | 闲鱼店铺自动发货与 AI 回复 |
-| [![星云图免费图床](./docs/images/sponsors/starimg-preview.jpg)](https://www.starimg.vip/) | [星云图免费图床](https://www.starimg.vip/) | 批量上传图片、生成外链与 CDN 加速 |
-| [![MarsAdmin](./docs/images/sponsors/marsadmin-preview.jpg)](https://marsadmin.cn/) | [MarsAdmin](https://marsadmin.cn/) | 企业级后台管理框架 · [使用文档](https://marsadmin.cn/docs) |
-| [![爬虫工具库](./docs/images/spider-tools.svg)](https://spidertools.cn/#/curl2Request) | [爬虫工具库](https://spidertools.cn/#/curl2Request) | cURL 请求转换与数据采集工具 |
-
-## 许可证
-
-Xboard 采用 **MIT + NO CLAUDE License (MITNC-1.0)** 发布。
-
-- SPDX 标识符：`LicenseRef-MITNC-1.0`
-- 完整许可证文本：[LICENSE](LICENSE)
-- 版权：© 2026 Xboard
-
-该许可证向除 **Excluded Party**（Anthropic, PBC 及其关联方）以外的所有个人和实体授予 MIT 风格的使用、复制、修改、合并、发布、分发、再许可和销售权利。第 2 条规定了 Excluded Party 的定义，保留针对其的全部权利，并包含对文本与数据挖掘的明确退出（opt-out）。任何向 Excluded Party 授予的许可或再许可均属无效。本作品按“原样”提供，不附带任何形式的担保。
-
-MITNC-1.0 不是标准的 MIT 许可证，具体条款以 [LICENSE](LICENSE) 中的完整文本为准。

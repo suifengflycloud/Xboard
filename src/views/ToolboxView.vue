@@ -34,7 +34,6 @@ const OfficeTools = defineAsyncComponent(() => import('@/components/OfficeTools.
 const SpiderTools = defineAsyncComponent(() => import('@/components/SpiderTools.vue'))
 const AddressMaker = defineAsyncComponent(() => import('@/components/AddressMaker.vue'))
 const NetworkCheck = defineAsyncComponent(() => import('@/components/NetworkCheck.vue'))
-const NetdiskPanel = defineAsyncComponent(() => import('@/components/NetdiskPanel.vue'))
 const QrMaker = defineAsyncComponent(() => import('@/components/QrMaker.vue'))
 const TwoFactorTool = defineAsyncComponent(() => import('@/components/TwoFactorTool.vue'))
 const CloudNotes = defineAsyncComponent(() => import('@/components/CloudNotes.vue'))
@@ -655,10 +654,6 @@ onUnmounted(() => {
 
     <section v-else-if="tool === 'netcheck'" class="pane dev-pane">
       <NetworkCheck />
-    </section>
-
-    <section v-else-if="tool === 'netdisk'" class="pane dev-pane">
-      <NetdiskPanel />
     </section>
 
     <section v-else-if="tool.startsWith('dev-')" class="pane dev-pane">

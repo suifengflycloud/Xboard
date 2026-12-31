@@ -272,8 +272,6 @@ export const API_SKILLS: AiSkill[] = [
   },
 ]
 
-export const AI_SKILLS = SQL_SKILLS
-
 export function skillsForDomain(domain: AiDomain = 'sql'): AiSkill[] {
   if (domain === 'ssh') return SSH_SKILLS
   if (domain === 'redis') return REDIS_SKILLS
@@ -292,9 +290,3 @@ export function skillsForMode(mode: AiRunMode, domain: AiDomain = 'sql'): AiSkil
     .map((s) => (s.id === 'generate' && mode === 'agent' ? { ...s, title: '生成但不执行' } : s))
 }
 
-export const AI_MODEL_PRESETS: Record<string, string[]> = {
-  deepseek: ['deepseek-chat', 'deepseek-reasoner'],
-  openai: ['gpt-4o-mini', 'gpt-4o'],
-  qwen: ['qwen-plus', 'qwen-turbo', 'qwen-max'],
-  custom: [],
-}

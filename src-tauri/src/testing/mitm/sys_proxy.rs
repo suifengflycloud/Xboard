@@ -218,11 +218,6 @@ pub(super) fn set_system_proxy(port: u16) -> Result<(), String> {
     }
 }
 
-#[allow(dead_code)]
-pub(super) fn is_loopback_host(host: &str) -> bool {
-    matches!(host, "127.0.0.1" | "localhost" | "::1")
-}
-
 pub(super) fn clear_lingering_proxy() {
     let port = STATE.lock().port.to_string();
     #[cfg(target_os = "macos")]

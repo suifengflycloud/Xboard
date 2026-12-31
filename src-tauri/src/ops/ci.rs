@@ -21,8 +21,6 @@ static CANCEL: LazyLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = LazyLock::new
 #[serde(rename_all = "camelCase")]
 pub struct CiRequest {
     pub id: String,
-    #[allow(dead_code)]
-    pub name: String,
     pub git_url: String,
     pub branch: String,
     pub git_user: Option<String>,

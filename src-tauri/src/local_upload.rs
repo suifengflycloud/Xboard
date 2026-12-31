@@ -302,22 +302,3 @@ pub fn save_image(filename: &str, mime: &str, data: &str) -> Result<String, Stri
     let port = ensure_server()?;
     Ok(format!("http://127.0.0.1:{port}/{name}"))
 }
-
-/// 返回本机图床目录和已保存文件列表（供后续扩展/排查使用）
-#[allow(dead_code)]
-pub fn list_uploads() -> Vec<String> {
-    let dir = uploads_dir();
-    let Ok(rd) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    rd.flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if is_safe_name(&name) {
-                Some(name)
-            } else {
-                None
-            }
-        })
-        .collect()
-}

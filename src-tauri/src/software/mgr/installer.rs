@@ -976,8 +976,6 @@ pub(super) fn format_speed(bytes_per_sec: f64) -> String {
 }
 
 pub(super) struct ProbedSource {
-    #[allow(dead_code)]
-    label: &'static str,
     final_url: String,
     total: u64,
     supports_range: bool,
@@ -1026,7 +1024,6 @@ pub(super) async fn probe_download_source(
                         .unwrap_or(0);
                     let final_url = resp.url().to_string();
                     return Ok(Some(ProbedSource {
-                        label,
                         final_url,
                         total,
                         supports_range: total > 0,
@@ -1043,7 +1040,6 @@ pub(super) async fn probe_download_source(
                             .unwrap_or(false);
                     let final_url = resp.url().to_string();
                     return Ok(Some(ProbedSource {
-                        label,
                         final_url,
                         total,
                         supports_range,

@@ -99,10 +99,6 @@ export function setDirective(conf: string, name: string, value: string) {
   return conf.replace(/server\s*\{/, `server {\n  ${name} ${value};`)
 }
 
-export function removeDirective(conf: string, name: string) {
-  return conf.replace(new RegExp(`^\\s*${name}\\s+[^;]+;\\s*`, 'gm'), '')
-}
-
 export type ProxyRule = { path: string; target: string }
 
 export function extraListenPorts(listens: string[]) {

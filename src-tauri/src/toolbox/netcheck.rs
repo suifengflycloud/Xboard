@@ -866,22 +866,3 @@ pub async fn net_speed(app: AppHandle) -> Result<SpeedResult, String> {
     })
 }
 
-#[tauri::command]
-pub async fn net_probe(target: String, ports: Vec<u16>) -> Result<Vec<NetCheckItem>, String> {
-    let (host, extra) = clean_target(&target)?;
-    let mut ports = ports.into_iter().filter(|port| *port > 0).collect::<Vec<_>>();
-    if let Some(port) = extra {
-        ports.push(port);
-    }
-    for port in [80, 443] {
-        if !ports.contains(&port) {
-            ports.push(port);
-        }
-    }
-    ports.sort_unstable();
-    ports.dedup();
-    if ports.len() > 8 {
-        return Err("一次最多检查 8 个端口".into());
-    }
-    Ok(local_checks(host, ports).await)
-}

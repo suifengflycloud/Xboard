@@ -9,11 +9,6 @@ static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[derive(Deserialize)]
 struct Snapshot {
-    #[allow(dead_code)]
-    owner: String,
-    #[allow(dead_code)]
-    #[serde(default)]
-    revision: String,
     marker: Option<String>,
     profiles: Vec<Profile>,
 }

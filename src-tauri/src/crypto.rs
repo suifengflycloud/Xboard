@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 use crate::settings::{app_data_dir, get_setting, set_setting};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;

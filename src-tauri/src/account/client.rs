@@ -26,12 +26,6 @@ pub fn api_bases() -> Vec<String> {
             return vec![trimmed];
         }
     }
-    if let Some(saved) = crate::settings::get_setting("cloud_api_base") {
-        let trimmed = saved.trim().trim_end_matches('/').to_string();
-        if !trimmed.is_empty() {
-            return vec![trimmed];
-        }
-    }
     if DEFAULT_API_BASE.trim().is_empty() {
         Vec::new()
     } else {

@@ -149,7 +149,7 @@ fn http_connect(t: &DbSshTunnel, host: &str, port: u16) -> Result<TcpStream, Str
         .next()
         .ok_or("无法解析 HTTP 代理")?;
     let timeout = Duration::from_secs(8);
-    let mut stream = TcpStream::connect_timeout(&addr, timeout)
+    let stream = TcpStream::connect_timeout(&addr, timeout)
         .map_err(|e| format!("HTTP 代理连接失败：{e}"))?;
     let connect = || -> std::io::Result<()> {
         stream.set_read_timeout(Some(timeout))?;
