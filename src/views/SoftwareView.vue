@@ -270,10 +270,15 @@ function isBusy(key: string) {
   return !!busyMap.value[key]
 }
 
+let refreshSeq = 0
+
 async function refreshList(silent = false) {
+  const seq = ++refreshSeq
   if (!silent) loading.value = true
   try {
     const list = await api.softListAll()
+    // 忽略过期响应，避免旧请求覆盖较新的状态
+    if (seq !== refreshSeq) return
     modules.value = list
     try {
       localStorage.setItem(CACHE_KEY, JSON.stringify(list))
@@ -281,9 +286,45 @@ async function refreshList(silent = false) {
       /* ignore */
     }
   } catch (e) {
-    message.error(String(e))
+    if (seq === refreshSeq) message.error(String(e))
   } finally {
-    if (!silent) loading.value = false
+    if (!silent && seq === refreshSeq) loading.value = false
+  }
+}
+
+/**
+ * 启停成功后立刻把本地模块状态切到目标值，让开关立即响应，
+ * 随后再由 refreshList 用真实状态校准（不再等列表刷新完开关才变化）。
+ */
+function applyRunningLocally(modId: string, version: string | undefined, running: boolean) {
+  const target = modules.value.find((m) => m.id === modId)
+  if (!target) return
+  const ver = version || target.running_version || target.active_version || undefined
+  const picked = ver ? target.versions.find((v) => v.version === ver) : undefined
+  if (running) {
+    if (picked) {
+      picked.running = true
+      picked.active = true
+    }
+    target.running = true
+    target.running_version = picked ? picked.version : ver || null
+  } else if (picked) {
+    picked.running = false
+    const stillRunning = target.versions.some((v) => v.running)
+    target.running = stillRunning
+    if (!stillRunning) {
+      target.running_version = null
+      target.pid = null
+    }
+  } else if (target.versions.length === 0 || !target.versions.some((v) => v.running)) {
+    target.running = false
+    target.running_version = null
+    target.pid = null
+  }
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify(modules.value))
+  } catch {
+    /* ignore */
   }
 }
 
@@ -307,18 +348,33 @@ function openVersionConfig(ver: string) {
   void loadConfig()
 }
 
+let configLoadSeq = 0
+let configLoadPending = false
+
 async function loadConfig() {
   const mod = current.value
   if (!mod || !mod.has_config) return
   const ver = mod.is_service ? (selectedConfigVersion.value || undefined) : undefined
+  const seq = ++configLoadSeq
   configLoading.value = true
   try {
-    configText.value = await api.softReadConfig(mod.id, ver)
+    const text = await api.softReadConfig(mod.id, ver)
+    if (seq === configLoadSeq) configText.value = text
   } catch (e) {
-    message.error(String(e))
+    if (seq === configLoadSeq) message.error(String(e))
   } finally {
-    configLoading.value = false
+    if (seq === configLoadSeq) configLoading.value = false
   }
+}
+
+// 抽屉打开/切换版本时多个 watch 可能同时触发，合并为一次请求
+function scheduleLoadConfig() {
+  if (configLoadPending) return
+  configLoadPending = true
+  window.setTimeout(() => {
+    configLoadPending = false
+    void loadConfig()
+  }, 0)
 }
 
 async function saveConfig(andRestart = false) {
@@ -572,34 +628,62 @@ async function toggleService(mod: SoftModuleInfo, targetRunning: boolean, versio
     return
   }
   const key = version ? `svc:${mod.id}@${version}` : `svc:${mod.id}`
+  if (busyMap.value[key]) return
+  // 本机发现的 MySQL 实例版本号形如 local:svc:xxx，关闭时必须把当前运行版本传给后端
+  const runningVer = mod.versions.find((v) => v.running)?.version || mod.running_version || undefined
+  const verArg = version || (targetRunning ? (mod.active_version || runningVer || undefined) : (runningVer || mod.active_version || undefined))
   busyMap.value[key] = true
+  let changed = false
+  const endHint = showSlowServiceHint(mod.id, mod.name, targetRunning ? '启动' : '停止')
   try {
     const tip = targetRunning
-      ? await api.softStart(mod.id, version || mod.active_version || undefined)
-      : await api.softStop(mod.id, version)
+      ? await api.softStart(mod.id, verArg || undefined)
+      : await api.softStop(mod.id, verArg)
+    changed = true
     message.success(tip)
-    await refreshList(true)
+    // 后端已成功启停：立刻翻转开关状态，不等列表刷新
+    applyRunningLocally(mod.id, verArg, targetRunning)
   } catch (e) {
     message.error(String(e))
-    await refreshList(true)
   } finally {
+    endHint()
     delete busyMap.value[key]
+  }
+  // 后台刷新列表，用真实进程状态校准（期间开关已即时响应）
+  if (changed) await refreshList(true)
+}
+
+/**
+ * 系统服务（如本机 MySQL）启停本身可能要几十秒，期间还需要管理员授权；
+ * 超过一小段时间后显示过程提示，告诉用户程序没有卡死。
+ */
+function showSlowServiceHint(modId: string, name: string, action: '启动' | '停止') {
+  let tip: ReturnType<typeof message.loading> | null = null
+  const timer = window.setTimeout(() => {
+    const adminHint = modId === 'mysql' ? '（如弹出管理员授权框请点击「是」）' : ''
+    tip = message.loading(`正在${action} ${name} 服务${adminHint}，请稍候…`, {
+      duration: 0,
+    })
+  }, 800)
+  return () => {
+    window.clearTimeout(timer)
+    tip?.destroy()
   }
 }
 
 async function restartService(mod: SoftModuleInfo, version?: string) {
   const key = version ? `svc:${mod.id}@${version}` : `svc:${mod.id}`
+  if (busyMap.value[key]) return
   busyMap.value[key] = true
   try {
     const tip = await api.softRestart(mod.id, version || mod.running_version || mod.active_version || undefined)
     message.success(tip)
-    await refreshList(true)
   } catch (e) {
     message.error(String(e))
-    await refreshList(true)
   } finally {
     delete busyMap.value[key]
   }
+  await refreshList(true)
 }
 
 async function useVersion(mod: SoftModuleInfo, ver: SoftVersionInfo) {
@@ -608,12 +692,12 @@ async function useVersion(mod: SoftModuleInfo, ver: SoftVersionInfo) {
   try {
     const tip = await api.softUseVersion(mod.id, ver.version)
     message.success(tip)
-    await refreshList(true)
   } catch (e) {
     message.error(String(e))
   } finally {
     delete busyMap.value[key]
   }
+  await refreshList(true)
 }
 
 async function openDir(path: string) {
@@ -678,7 +762,7 @@ watch([drawerOpen, () => current.value?.id, activeTab], () => {
     activeTab.value = 'versions'
     return
   }
-  if (activeTab.value === 'config') void loadConfig()
+  if (activeTab.value === 'config') scheduleLoadConfig()
   if (activeTab.value === 'logs') void loadLog()
 })
 
@@ -688,7 +772,7 @@ watch(selectedLogName, () => {
 
 watch(selectedConfigVersion, () => {
   syncAuthFields()
-  if (drawerOpen.value && activeTab.value === 'config') void loadConfig()
+  if (drawerOpen.value && activeTab.value === 'config') scheduleLoadConfig()
 })
 
 watch(selectedLogVersion, () => {

@@ -45,9 +45,21 @@ function genToken() {
   crypto.getRandomValues(arr)
   tokenOutput.value = Array.from(arr, (n) => chars[n % chars.length]).join('')
 }
-function genUuid() {
-  tokenOutput.value = crypto.randomUUID()
+const uuidNoDash = ref(false)
+function formatUuid(raw: string, noDash: boolean) {
+  if (noDash) return raw.replace(/-/g, '')
+  return `${raw.slice(0, 8)}-${raw.slice(8, 12)}-${raw.slice(12, 16)}-${raw.slice(16, 20)}-${raw.slice(20)}`
 }
+function genUuid() {
+  tokenOutput.value = formatUuid(crypto.randomUUID(), uuidNoDash.value)
+}
+// 切换「不带 -」时，如果当前输出正好是 UUID，即时转换显示格式
+watch(uuidNoDash, (noDash) => {
+  const cur = tokenOutput.value.trim()
+  if (/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(cur) || /^[0-9a-fA-F]{32}$/.test(cur)) {
+    tokenOutput.value = formatUuid(cur.replace(/-/g, ''), noDash)
+  }
+})
 
 // ── 加密 2: 文本 Hash ──
 const hashInput = ref('hello xboard')
@@ -360,6 +372,7 @@ onUnmounted(() => {
         <NCheckbox v-model:checked="tokenOpts.lower">小写 a-z</NCheckbox>
         <NCheckbox v-model:checked="tokenOpts.digits">数字 0-9</NCheckbox>
         <NCheckbox v-model:checked="tokenOpts.symbols">符号</NCheckbox>
+        <NCheckbox v-model:checked="uuidNoDash">UUID 不带 -</NCheckbox>
       </div>
       <NInput v-model:value="tokenOutput" type="textarea" :rows="4" class="mono-area" readonly />
     </template>

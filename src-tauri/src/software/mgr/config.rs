@@ -637,7 +637,7 @@ pub fn soft_read_config(soft_id: String, version: Option<String>) -> Result<Stri
     let ver_opt = ver.as_deref();
     if soft_id == "mysql" {
         if let Some(v) = ver_opt.filter(|v| v.starts_with("local:")) {
-            let loc = super::local_detect::find_local_mysql_by_key(v)
+            let loc = super::local_detect::find_local_mysql_for_config(v)
                 .ok_or_else(|| "未找到该本机 MySQL 实例".to_string())?;
             let cfg = loc
                 .config_path
@@ -671,7 +671,7 @@ pub fn soft_save_config(
     let ver = version.filter(|s| !s.trim().is_empty());
     if soft_id == "mysql" {
         if let Some(v) = ver.as_deref().filter(|v| v.starts_with("local:")) {
-            let loc = super::local_detect::find_local_mysql_by_key(v)
+            let loc = super::local_detect::find_local_mysql_for_config(v)
                 .ok_or_else(|| "未找到该本机 MySQL 实例".to_string())?;
             let cfg = loc
                 .config_path
@@ -715,6 +715,10 @@ pub fn soft_save_config(
 pub fn soft_reset_config(soft_id: String, version: Option<String>) -> Result<String, String> {
     let def = find_module(&soft_id)?;
     let ver = version.filter(|s| !s.trim().is_empty());
+    // 本机已有 MySQL 实例使用自己的 my.ini，不能用通用模板覆盖
+    if soft_id == "mysql" && ver.as_deref().map(|v| v.starts_with("local:")).unwrap_or(false) {
+        return Err("本机 MySQL 实例使用现有配置文件，不支持一键恢复默认；请直接编辑后保存".into());
+    }
     let cfg = config_file_path_for(&soft_id, ver.as_deref())
         .ok_or_else(|| format!("{} 没有可编辑的配置文件", def.name))?;
     let resolved_ver = ver

@@ -208,6 +208,7 @@ pub async fn sync_profiles(
         .map_err(|e| e.to_string())?;
     }
     tx.commit().map_err(|e| e.to_string())?;
+    crate::settings::invalidate_settings_cache();
     Ok(merged.len())
 }
 

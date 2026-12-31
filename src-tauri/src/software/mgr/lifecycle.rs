@@ -569,6 +569,20 @@ pub(super) fn kill_single_instance(soft_id: &str, ver: Option<&str>, pid: u32) {
                 libc::kill(pid as libc::pid_t, libc::SIGTERM);
             }
         }
+        // 等待进程真正退出，避免刚点停止就刷新列表时仍显示运行中
+        let deadline = std::time::Instant::now() + Duration::from_millis(1500);
+        while std::time::Instant::now() < deadline {
+            if !is_pid_alive(pid) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        #[cfg(windows)]
+        if is_pid_alive(pid) {
+            let _ = sys_cmd("taskkill")
+                .args(["/F", "/PID", &pid.to_string()])
+                .output();
+        }
     }
 }
 
@@ -608,10 +622,25 @@ pub(super) fn soft_stop_sync(soft_id: String, version: Option<String>) -> Result
         return Ok(format!("{} {} 已停止", def.name, ver));
     }
 
-    // 未指定版本时，停止该软件所有正在运行的实例
+    // 未指定版本时，停止该软件所有正在运行的实例。
+    // 本机发现的外部 MySQL 实例（local: 开头）不写 PID 文件，需要按运行状态逐个停止。
+    let mut stopped_local = false;
+    if soft_id == "mysql" {
+        let dirs = super::paths::current_path_dirs();
+        for loc in super::local_detect::detect_local_mysql_services(&dirs) {
+            if loc.running {
+                super::local_detect::stop_local_mysql(&loc)?;
+                stopped_local = true;
+            }
+        }
+    }
     let running_list = list_running_versions(&soft_id);
     if running_list.is_empty() {
-        return Ok(format!("{} 未运行", def.name));
+        return Ok(if stopped_local {
+            format!("{} 已停止", def.name)
+        } else {
+            format!("{} 未运行", def.name)
+        });
     }
     for (ver, pid) in running_list {
         let v_opt = if ver.is_empty() { None } else { Some(ver.as_str()) };
@@ -629,7 +658,7 @@ pub(super) fn soft_stop_sync(soft_id: String, version: Option<String>) -> Result
 pub async fn soft_restart(soft_id: String, version: Option<String>) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
         let _ = soft_stop_sync(soft_id.clone(), version.clone());
-        std::thread::sleep(Duration::from_millis(300));
+        std::thread::sleep(Duration::from_millis(150));
         soft_start_sync(soft_id, version)
     })
     .await

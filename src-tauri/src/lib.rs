@@ -3,6 +3,8 @@ mod ai;
 mod crypto;
 mod database;
 mod db_tunnel;
+mod local_upload;
+mod notes_storage;
 mod ops;
 mod redis_mgr;
 mod settings;
@@ -81,6 +83,7 @@ pub fn run() {
             }
             testing::mitm::init_crypto();
             tray::apply_tray(app.handle());
+            local_upload::init_on_startup();
             ops::cf_tunnel::init_on_startup(app.handle());
             ops::uptime::init_on_startup(app.handle());
             Ok(())
@@ -154,6 +157,9 @@ pub fn run() {
             ops::ftp::terminal::term_connect,
             ops::ftp::terminal::tunnel_connect,
             ops::cf_tunnel::cf_tunnel_list_domains,
+            ops::cf_tunnel::cf_tunnel_get_local_config,
+            ops::cf_tunnel::cf_tunnel_save_local_config,
+            ops::cf_tunnel::cf_tunnel_clear_local_config,
             ops::cf_tunnel::cf_tunnel_ensure_binary,
             ops::cf_tunnel::cf_tunnel_list,
             ops::cf_tunnel::cf_tunnel_create,
@@ -200,14 +206,9 @@ pub fn run() {
             account::auth::cloud_login,
             account::auth::cloud_logout,
             account::auth::cloud_me,
-            account::billing::cloud_list_plans,
-            account::billing::cloud_get_quota,
             account::devices::cloud_list_devices,
             account::devices::cloud_revoke_device,
             account::devices::cloud_list_login_logs,
-            account::billing::cloud_redeem,
-            account::billing::cloud_order_create,
-            account::billing::cloud_order_status,
             account::profile_sync::sync_profiles,
             account::cloud_misc::cloud_notes_pull,
             account::cloud_misc::cloud_notes_push,
@@ -215,6 +216,13 @@ pub fn run() {
             updater::download_app_update,
             updater::cancel_app_update,
             account::cloud_misc::cloud_upload_image,
+            local_upload::image_bed_get_dir,
+            local_upload::image_bed_set_dir,
+            notes_storage::notes_get_dir,
+            notes_storage::notes_set_dir,
+            notes_storage::notes_load_local,
+            notes_storage::notes_save_local,
+            notes_storage::notes_get_file,
             // 软件服务与环境管理
             software::catalog::list_software_catalog,
             software::catalog::install_software,

@@ -17,8 +17,7 @@ import {
   useDialog,
   useMessage,
 } from 'naive-ui'
-import { api, type PublicTunnel, type TunnelDomainOption, type TunnelStats } from '@/api'
-import { useCloudStore } from '@/stores/cloud'
+import { api, type LocalCfConfigView, type PublicTunnel, type TunnelDomainOption, type TunnelStats } from '@/api'
 
 const message = useMessage()
 const dialog = useDialog()
@@ -151,19 +150,74 @@ async function loadPublicTunnels() {
   }
 }
 
-async function openCreate() {
-  const cloud = useCloudStore()
-  const limit = cloud.effectiveTunnelLimit
-  if (limit > 0 && publicTunnels.value.length >= limit) {
-    cloud.triggerQuotaLimit({
-      category: 'tunnel',
-      current: publicTunnels.value.length,
-      limit,
-    })
+const showCfConfig = ref(false)
+const cfConfig = ref<LocalCfConfigView>({ configured: false, domain: '', zone_id: '' })
+const cfToken = ref('')
+const cfDomain = ref('')
+const cfZone = ref('')
+const cfSaving = ref(false)
+
+async function loadCfConfig() {
+  try {
+    cfConfig.value = await api.cfTunnelGetLocalConfig()
+    if (cfConfig.value.configured) {
+      cfDomain.value = cfConfig.value.domain
+      cfZone.value = cfConfig.value.zone_id
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+function openCfConfig() {
+  cfToken.value = ''
+  cfDomain.value = cfConfig.value.domain || ''
+  cfZone.value = cfConfig.value.zone_id || ''
+  showCfConfig.value = true
+}
+
+async function saveCfConfig() {
+  if (!cfDomain.value.trim()) {
+    message.warning('请填写域名，例如 example.com')
     return
   }
+  cfSaving.value = true
+  try {
+    cfConfig.value = await api.cfTunnelSaveLocalConfig(cfToken.value.trim(), cfDomain.value.trim(), cfZone.value.trim())
+    cfToken.value = ''
+    showCfConfig.value = false
+    message.success('Cloudflare 配置已保存')
+    await loadDomains()
+    pickDefaultDomain()
+  } catch (error) {
+    message.error(String(error))
+  } finally {
+    cfSaving.value = false
+  }
+}
+
+async function clearCfConfig() {
+  try {
+    await api.cfTunnelClearLocalConfig()
+    cfConfig.value = { configured: false, domain: '', zone_id: '' }
+    domains.value = []
+    cfToken.value = ''
+    cfDomain.value = ''
+    cfZone.value = ''
+    message.success('已清除本机 Cloudflare 配置')
+  } catch (error) {
+    message.error(String(error))
+  }
+}
+
+async function openCreate() {
   if (!domains.value.length) {
     await loadDomains()
+  }
+  if (!domains.value.length) {
+    message.warning('请先配置 Cloudflare API Token 与域名（无需登录，本机保存）')
+    openCfConfig()
+    return
   }
   editing.value = null
   form.value = {
@@ -199,7 +253,8 @@ async function submitTunnel() {
     return
   }
   if (!form.value.domain_config_id) {
-    message.warning('穿透服务暂不可用，请稍后重试')
+    message.warning('请先配置 Cloudflare 域名')
+    openCfConfig()
     return
   }
   const payload = {
@@ -304,6 +359,7 @@ onMounted(async () => {
   tunnelDisposed = false
   tunnelAlive = true
   void api.cfTunnelEnsureBinary().catch(() => {})
+  await loadCfConfig()
   await loadDomains()
   pickDefaultDomain()
   await loadPublicTunnels()
@@ -354,6 +410,7 @@ onUnmounted(() => {
         <p>把本机端口映射到公网 HTTPS 域名，适合本地调试 Webhook、演示和远程访问。</p>
       </div>
       <div class="header-ops">
+        <NButton size="small" @click="openCfConfig">Cloudflare 配置</NButton>
         <NButton type="primary" size="small" @click="openCreate"><template #icon><NIcon><AddOutline /></NIcon></template>新建连接</NButton>
       </div>
     </header>
@@ -480,6 +537,44 @@ onUnmounted(() => {
     </NModal>
 
     <NModal
+      v-model:show="showCfConfig"
+      preset="card"
+      title="Cloudflare 配置（本机保存，无需登录）"
+      style="width: 560px"
+      :bordered="false"
+    >
+      <NForm label-placement="top">
+        <NFormItem label="API Token">
+          <NInput
+            v-model:value="cfToken"
+            type="password"
+            show-password-on="click"
+            :placeholder="cfConfig.configured ? '已保存，留空则保持不变' : 'Cloudflare API Token（需要 Zone:Read、DNS:Edit、Cloudflare Tunnel:Edit 权限）'"
+          />
+        </NFormItem>
+        <NFormItem label="域名">
+          <NInput v-model:value="cfDomain" placeholder="例如 example.com（需已托管在 Cloudflare）" />
+        </NFormItem>
+        <NFormItem label="Zone ID（可选，留空自动获取）">
+          <NInput v-model:value="cfZone" placeholder="留空将按域名自动查询" />
+        </NFormItem>
+        <p class="cf-tip">
+          凭据只保存在本机加密存储中，不会上传到任何服务器。配置一次后即可在不登录账号的情况下创建隧道、自动解析子域名并签发 HTTPS。
+        </p>
+      </NForm>
+      <template #footer>
+        <div class="cf-actions">
+          <NButton v-if="cfConfig.configured" secondary type="error" @click="clearCfConfig">清除配置</NButton>
+          <span v-else />
+          <span class="cf-actions-right">
+            <NButton @click="showCfConfig = false">取消</NButton>
+            <NButton type="primary" :loading="cfSaving" @click="saveCfConfig">保存</NButton>
+          </span>
+        </div>
+      </template>
+    </NModal>
+
+    <NModal
       v-model:show="showStats"
       preset="card"
       :title="statsTarget ? `流量统计 · ${statsTarget.name}` : '流量统计'"
@@ -550,6 +645,27 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.cf-tip {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--xb-text-muted);
+}
+
+.cf-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.cf-actions-right {
+  display: inline-flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
 .tunnel-page {
   height: 100%;
   min-height: 0;

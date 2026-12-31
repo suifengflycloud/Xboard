@@ -319,13 +319,24 @@ pub(super) fn find_cli_in_dirs(cmd_name: &str, dirs: &[PathBuf]) -> Option<PathB
     None
 }
 
+static PATH_DIRS_CACHE: LazyLock<Mutex<Option<(std::time::Instant, Vec<PathBuf>)>>> =
+    LazyLock::new(|| Mutex::new(None));
+
 pub(super) fn current_path_dirs() -> Vec<PathBuf> {
-    #[cfg(windows)]
+    // Windows 下需要多次 reg query 读取注册表 PATH，缓存 15 秒，避免每次刷新列表/读取配置都重复启动 reg。
+    const TTL: std::time::Duration = std::time::Duration::from_secs(15);
     {
-        live_windows_path_dirs()
+        let guard = PATH_DIRS_CACHE.lock();
+        if let Some((ts, dirs)) = guard.as_ref() {
+            if ts.elapsed() < TTL {
+                return dirs.clone();
+            }
+        }
     }
+    #[cfg(windows)]
+    let dirs = live_windows_path_dirs();
     #[cfg(not(windows))]
-    {
+    let dirs = {
         let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
             .map(|v| std::env::split_paths(&v).collect())
             .unwrap_or_default();
@@ -346,7 +357,9 @@ pub(super) fn current_path_dirs() -> Vec<PathBuf> {
             }
         }
         dirs
-    }
+    };
+    *PATH_DIRS_CACHE.lock() = Some((std::time::Instant::now(), dirs.clone()));
+    dirs
 }
 
 #[cfg(not(windows))]

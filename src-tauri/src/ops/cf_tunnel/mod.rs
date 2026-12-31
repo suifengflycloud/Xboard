@@ -244,6 +244,27 @@ pub async fn cf_tunnel_list_domains() -> Result<Vec<DomainOption>, String> {
     builtin::list_domain_options().await
 }
 
+/// 读取本机 Cloudflare 配置（不返回 Token 明文），无需登录
+#[tauri::command]
+pub async fn cf_tunnel_get_local_config() -> Result<builtin::LocalCfConfigView, String> {
+    Ok(builtin::local_config_view())
+}
+
+/// 保存本机 Cloudflare 配置（API Token + 域名，Zone ID 可留空自动解析），无需登录
+#[tauri::command]
+pub async fn cf_tunnel_save_local_config(
+    api_token: String,
+    domain: String,
+    zone_id: Option<String>,
+) -> Result<builtin::LocalCfConfigView, String> {
+    builtin::save_local_config(api_token, domain, zone_id).await
+}
+
+#[tauri::command]
+pub async fn cf_tunnel_clear_local_config() -> Result<(), String> {
+    builtin::clear_local_config()
+}
+
 #[tauri::command]
 pub async fn cf_tunnel_ensure_binary() -> Result<String, String> {
     let path = ensure_cloudflared_binary()

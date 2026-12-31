@@ -22,8 +22,8 @@ import {
   TextOutline,
   TrashOutline,
 } from '@vicons/ionicons5'
-import { NIcon, NInput, useMessage } from 'naive-ui'
-import { cloudUploadImage, readLocalImage } from '@/api'
+import { NIcon, NInput, useDialog, useMessage } from 'naive-ui'
+import { cloudUploadImage, imageBedGetDir, imageBedSetDir, pickFolder, readLocalImage } from '@/api'
 import ToolUploadArt from '@/components/ToolUploadArt.vue'
 import AiKit from '@/components/AiKit.vue'
 import type { FileToolMode } from '@/components/FileConvert.vue'
@@ -58,6 +58,7 @@ interface BedItem {
 }
 
 const message = useMessage()
+const dialog = useDialog()
 const tool = ref<ToolKey>('ai')
 const dragging = ref(false)
 const items = ref<BedItem[]>([])
@@ -206,8 +207,14 @@ function loadHistory() {
 }
 
 function saveHistory() {
+  const seen = new Set<string>()
   const done = items.value
     .filter((item) => item.status === 'done' && item.url)
+    .filter((item) => {
+      if (seen.has(item.url)) return false
+      seen.add(item.url)
+      return true
+    })
     .slice(0, 40)
     .map(({ id, name, size, url, at }) => ({ id, name, size, preview: url, url, status: 'done' as const, at }))
   localStorage.setItem(HISTORY_KEY, JSON.stringify(done))
@@ -256,6 +263,14 @@ async function uploadPrepared(name: string, size: number, mime: string, fileB64:
   try {
     const url = await cloudUploadImage(row.name, mime || 'application/octet-stream', fileB64)
     URL.revokeObjectURL(preview)
+    // 相同内容的图片已存在时复用原链接，不再生成新文件与新记录
+    const existed = items.value.find((item) => item.id !== id && item.status === 'done' && item.url === url)
+    if (existed) {
+      items.value = items.value.filter((item) => item.id !== id)
+      message.info('相同图片已存在，已复用原链接')
+      saveHistory()
+      return
+    }
     items.value = items.value.map((item) =>
       item.id === id ? { ...item, status: 'done', url, preview: url, error: undefined } : item,
     )
@@ -339,9 +354,49 @@ async function uploadPaths(paths: string[]) {
 
 function removeItem(id: string) {
   const found = items.value.find((item) => item.id === id)
-  if (found?.preview.startsWith('blob:')) URL.revokeObjectURL(found.preview)
-  items.value = items.value.filter((item) => item.id !== id)
-  saveHistory()
+  if (!found) return
+  dialog.warning({
+    title: '移除图片',
+    content: `确定从图床列表中移除「${found.name}」吗？本地图片文件会保留在存储目录中。`,
+    positiveText: '确定',
+    negativeText: '取消',
+    onPositiveClick: () => {
+      if (found.preview.startsWith('blob:')) URL.revokeObjectURL(found.preview)
+      items.value = items.value.filter((item) => item.id !== id)
+      saveHistory()
+      message.success('已移除')
+    },
+  })
+}
+
+const imageBedDir = ref('')
+
+async function loadImageBedDir() {
+  try {
+    imageBedDir.value = await imageBedGetDir()
+  } catch {
+    /* ignore */
+  }
+}
+
+async function changeImageBedDir() {
+  try {
+    const picked = await pickFolder('选择图床图片存储目录')
+    if (!picked) return
+    imageBedDir.value = await imageBedSetDir(picked)
+    message.success('图床存储目录已更新，已有图片已一起迁移到新目录')
+  } catch (e) {
+    message.error(String(e))
+  }
+}
+
+async function resetImageBedDir() {
+  try {
+    imageBedDir.value = await imageBedSetDir(null)
+    message.success('已恢复默认图床目录，图片已迁移回默认目录')
+  } catch (e) {
+    message.error(String(e))
+  }
 }
 
 let unlistenDrop: (() => void) | undefined
@@ -353,6 +408,7 @@ onMounted(() => {
   toolboxDisposed = false
   toolboxAlive = true
   loadHistory()
+  void loadImageBedDir()
   window.addEventListener('paste', onPaste)
   void import('@tauri-apps/api/webviewWindow')
     .then(({ getCurrentWebviewWindow }) => {
@@ -514,6 +570,14 @@ onUnmounted(() => {
         <span v-if="doneCount">{{ doneCount }} 张</span>
       </header>
 
+      <div class="bed-dir">
+        <span class="bed-dir-label">存储目录</span>
+        <code class="bed-dir-path" :title="`点击复制：${imageBedDir}`" @click="imageBedDir && copy(imageBedDir, '存储路径')">{{ imageBedDir || '加载中…' }}</code>
+        <button type="button" class="bed-dir-btn" :disabled="!imageBedDir" @click="copy(imageBedDir, '存储路径')">复制</button>
+        <button type="button" class="bed-dir-btn" @click="changeImageBedDir">更改目录</button>
+        <button type="button" class="bed-dir-btn" @click="resetImageBedDir">恢复默认</button>
+      </div>
+
       <div
         class="drop"
         :class="{ over: dragging, compact: items.length > 0 }"
@@ -628,6 +692,56 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.bed-dir {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 2px;
+  padding: 8px 12px;
+  border: 1px solid var(--xb-border);
+  border-radius: 10px;
+  background: var(--xb-surface);
+  font-size: 12px;
+  color: var(--xb-text-secondary);
+}
+
+.bed-dir-label {
+  flex-shrink: 0;
+  font-weight: 600;
+  color: var(--xb-text);
+}
+
+.bed-dir-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--xb-text-muted);
+  cursor: pointer;
+}
+
+.bed-dir-path:hover {
+  color: var(--xb-primary);
+}
+
+.bed-dir-btn {
+  flex-shrink: 0;
+  border: 1px solid var(--xb-border);
+  background: var(--xb-surface-inset);
+  color: var(--xb-text);
+  border-radius: 7px;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.bed-dir-btn:hover {
+  border-color: var(--xb-primary);
+  color: var(--xb-primary);
+}
 .toolbox {
   position: relative;
   display: grid;

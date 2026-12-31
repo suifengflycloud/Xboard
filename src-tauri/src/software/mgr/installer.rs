@@ -68,14 +68,21 @@ pub(super) async fn fetch_cloud_soft_versions(force: bool) -> HashMap<String, Ve
     if !force {
         let guard = CLOUD_VERSIONS_CACHE.lock();
         if let Some(ts) = guard.0 {
-            if ts.elapsed() < Duration::from_secs(120) && !guard.1.is_empty() {
+            // 成功结果缓存 120 秒；失败（空）结果也缓存 30 秒，避免每次刷新列表都等待连接超时
+            let ttl = if guard.1.is_empty() { 30 } else { 120 };
+            if ts.elapsed() < Duration::from_secs(ttl) {
                 return guard.1.clone();
             }
         }
     }
+    let bases = crate::account::api_bases();
+    if bases.is_empty() {
+        // 未配置 XB_API_BASE：不联网，直接使用内置目录
+        return CLOUD_VERSIONS_CACHE.lock().1.clone();
+    }
     let client = match reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(3))
-        .timeout(Duration::from_secs(6))
+        .connect_timeout(Duration::from_millis(1200))
+        .timeout(Duration::from_secs(3))
         .user_agent(concat!("Xboard-Desktop/", env!("CARGO_PKG_VERSION")))
         .build()
     {
@@ -84,7 +91,7 @@ pub(super) async fn fetch_cloud_soft_versions(force: bool) -> HashMap<String, Ve
     };
     let os_param = current_os_param();
     let arch_param = current_arch_param();
-    for base in crate::account::api_bases() {
+    for base in bases {
         let url = format!("{base}/api/cloud/soft-versions?os={os_param}&arch={arch_param}");
         if let Ok(resp) = client.get(&url).send().await {
             if resp.status().is_success() {
@@ -99,7 +106,10 @@ pub(super) async fn fetch_cloud_soft_versions(force: bool) -> HashMap<String, Ve
             }
         }
     }
-    CLOUD_VERSIONS_CACHE.lock().1.clone()
+    // 记录失败时间，避免短时间内反复重试拖慢“刷新列表/启停服务”
+    let mut guard = CLOUD_VERSIONS_CACHE.lock();
+    guard.0 = Some(std::time::Instant::now());
+    guard.1.clone()
 }
 
 // Keep formula names in the native allowlist, never accept shell text from the UI.
@@ -206,20 +216,28 @@ pub(super) fn soft_list_all_sync(
     cloud_versions: &HashMap<String, Vec<CloudSoftVersion>>,
 ) -> Result<Vec<SoftModuleInfo>, String> {
     let path_dirs = current_path_dirs();
-    // 并行预热所有本机已装二进制的版本探测，将首次加载耗时从串行 5s+ 压到 ~150ms
-    std::thread::scope(|s| {
-        for def in MODULES {
-            if ai_cli_spec(def.id).is_some() {
-                continue;
-            }
-            let dirs_ref = &path_dirs;
-            s.spawn(move || {
-                let _ = detect_system_binary_in_dirs(def, dirs_ref);
-            });
-        }
+    // 并行探测本机已装二进制（结果供下面逐模块直接复用，避免第二轮重复扫描 PATH）
+    let detected: Vec<Option<(PathBuf, PathBuf, String)>> = std::thread::scope(|s| {
+        let handles: Vec<_> = MODULES
+            .iter()
+            .map(|def| {
+                let dirs_ref = &path_dirs;
+                s.spawn(move || {
+                    if ai_cli_spec(def.id).is_some() {
+                        None
+                    } else {
+                        detect_system_binary_in_dirs(def, dirs_ref)
+                    }
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().ok().flatten())
+            .collect()
     });
     let mut out = Vec::with_capacity(MODULES.len());
-    for def in MODULES {
+    for (mod_idx, def) in MODULES.iter().enumerate() {
         let active_key = format!("soft_active_{}", def.id);
         let active_ver = get_setting(&active_key).filter(|s| !s.trim().is_empty());
         let (mut running, mut pid, mut running_ver) = if def.is_service {
@@ -259,7 +277,7 @@ pub(super) fn soft_list_all_sync(
                 });
             }
         } else if cli_spec.is_none() {
-            if let Some((sys_dir, sys_bin, sys_ver)) = detect_system_binary_in_dirs(def, &path_dirs) {
+            if let Some((sys_dir, sys_bin, sys_ver)) = detected.get(mod_idx).cloned().flatten() {
                 let ver_tag = format!("system:{sys_ver}");
                 first_installed = Some(ver_tag.clone());
                 let is_active = active_ver.as_deref() == Some(ver_tag.as_str());

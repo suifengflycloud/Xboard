@@ -358,7 +358,7 @@ async function uploadOne(
     setPendingCaoliaoUrl(pendingId, link, kind, sig)
     return link
   }
-  status.value = `正在上传到云空间 ${index}/${total}：${name}`
+  status.value = `正在上传图片 ${index}/${total}：${name}`
   try {
     return await cloudUploadImage(name, mime, data)
   } catch (error) {

@@ -437,18 +437,36 @@ fn office_kill_pid_sync(pid: u32) -> Result<String, String> {
             .output()
             .map_err(|e| format!("执行 taskkill 失败：{e}"))?;
         if out.status.success() {
-            Ok(format!("已结束进程 PID {pid}"))
-        } else {
-            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            let msg = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            Err(if !err.is_empty() {
-                err
-            } else if !msg.is_empty() {
-                msg
-            } else {
-                format!("无法结束进程 PID {pid}（可能需要管理员权限）")
-            })
+            return Ok(format!("已结束进程 PID {pid}"));
         }
+        // taskkill 输出按 OEM 代码页（GBK）解码，避免中文系统乱码
+        let raw = format!(
+            "{} {}",
+            crate::win_process::decode_console_output(&out.stdout),
+            crate::win_process::decode_console_output(&out.stderr)
+        );
+        let detail = raw.trim().to_string();
+        // 非管理员时结束高权限进程（如系统服务 mysqld.exe）会失败：自动请求 UAC 提权执行
+        if !crate::win_process::is_admin_user() {
+            match crate::win_process::run_elevated(
+                "taskkill.exe",
+                &["/F".to_string(), "/PID".to_string(), pid.to_string()],
+            ) {
+                Ok(()) => {
+                    return Ok(format!("已结束进程 PID {pid}（已通过管理员权限）"));
+                }
+                Err(e) => {
+                    return Err(format!(
+                        "无法结束进程 PID {pid}：{e}。若该进程由 Windows 服务托管，可到「软件服务」页停止对应服务"
+                    ));
+                }
+            }
+        }
+        return Err(if detail.is_empty() {
+            format!("无法结束进程 PID {pid}（可能需要管理员权限）")
+        } else {
+            format!("结束进程 PID {pid} 失败：{detail}")
+        });
     }
     #[cfg(not(windows))]
     {

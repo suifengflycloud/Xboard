@@ -178,9 +178,9 @@ function buildSteps(): DriveStep[] {
     steps.push({
       element: accountDock,
       popover: {
-        title: '第五步：登录账号，多端加密同步',
+        title: '第五步：账号登录（可选）',
         description:
-          '登录后可将你的连接配置通过独立口令在本地加密并同步至云端，更换电脑也能一键恢复，无需重复配置。',
+          '所有功能不登录也能直接使用。如需跨设备同步，可选择性登录账号，把连接配置通过独立口令在本地加密后同步至你的云端。',
         side: 'bottom',
         align: 'end',
       },

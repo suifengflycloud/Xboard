@@ -348,24 +348,88 @@ fn scan_common_unix_mysql_dirs() -> Vec<DiscoveredRaw> {
     out
 }
 
-/// Returns (pid, normalized_exe_path, raw_exe_path, cmdline) for running mysqld processes.
+/// 读取指定进程的可执行文件路径（Win32 调用，毫秒级，不启动外部命令）。
 #[cfg(windows)]
-fn list_running_mysqld_processes() -> Vec<(u32, String, PathBuf, String)> {
-    // Fast pre-check via tasklist (~30ms) so we skip PowerShell when no mysqld is running
+fn query_process_image_path(pid: u32) -> Option<PathBuf> {
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut core::ffi::c_void;
+        fn QueryFullProcessImageNameW(
+            handle: *mut core::ffi::c_void,
+            flags: u32,
+            buf: *mut u16,
+            size: *mut u32,
+        ) -> i32;
+        fn CloseHandle(handle: *mut core::ffi::c_void) -> i32;
+    }
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let mut buf = vec![0u16; 1024];
+        let mut size = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut size);
+        let _ = CloseHandle(handle);
+        if ok == 0 || size == 0 {
+            return None;
+        }
+        let s = String::from_utf16_lossy(&buf[..size as usize]);
+        let trimmed = s.trim().to_string();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(trimmed))
+        }
+    }
+}
+
+/// 通过 tasklist 快速拿到 mysqld.exe 的 PID（约 30ms，不启动 PowerShell）。
+#[cfg(windows)]
+fn tasklist_mysqld_pids() -> Vec<u32> {
     let Ok(tl) = sys_cmd("tasklist")
         .args(["/FI", "IMAGENAME eq mysqld.exe", "/FO", "CSV", "/NH"])
         .output()
     else {
         return Vec::new();
     };
-    let tl_out = String::from_utf8_lossy(&tl.stdout);
-    if !tl_out.to_ascii_lowercase().contains("mysqld.exe") {
+    let out = String::from_utf8_lossy(&tl.stdout);
+    let mut pids = Vec::new();
+    for line in out.lines() {
+        let trimmed = line.trim().trim_matches('"');
+        if !trimmed.to_ascii_lowercase().starts_with("mysqld.exe") {
+            continue;
+        }
+        let mut parts = trimmed.split("\",\"");
+        let _name = parts.next();
+        if let Some(pid_part) = parts.next() {
+            if let Ok(pid) = pid_part.trim().trim_matches('"').parse::<u32>() {
+                if pid > 0 && !pids.contains(&pid) {
+                    pids.push(pid);
+                }
+            }
+        }
+    }
+    pids
+}
+
+/// 兜底：仅对无法用 Win32 读取路径的 PID（如 SYSTEM 服务或跨用户进程）调用一次 WMI。
+#[cfg(windows)]
+fn wmi_mysqld_processes(pids: &[u32]) -> Vec<(u32, String, PathBuf, String)> {
+    if pids.is_empty() {
         return Vec::new();
     }
-
-    let ps = "Get-CimInstance Win32_Process -Filter \"Name='mysqld.exe'\" | ForEach-Object { \"$($_.ProcessId)`t$($_.ExecutablePath)`t$($_.CommandLine)\" }";
+    let filter = pids
+        .iter()
+        .map(|p| format!("ProcessId={p}"))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    let ps = format!(
+        "Get-CimInstance Win32_Process -Filter \"{filter}\" | ForEach-Object {{ \"$($_.ProcessId)`t$($_.ExecutablePath)`t$($_.CommandLine)\" }}"
+    );
     let Ok(out) = sys_cmd("powershell")
-        .args(["-NoProfile", "-Command", ps])
+        .args(["-NoProfile", "-Command", &ps])
         .output()
     else {
         return Vec::new();
@@ -387,8 +451,36 @@ fn list_running_mysqld_processes() -> Vec<(u32, String, PathBuf, String)> {
     res
 }
 
+/// Returns (pid, normalized_exe_path, raw_exe_path, cmdline) for running mysqld processes.
+/// `skip_pids` 是已由 Windows 服务状态覆盖的 PID，避免为它们再查进程路径。
+#[cfg(windows)]
+fn list_running_mysqld_processes(skip_pids: &HashSet<u32>) -> Vec<(u32, String, PathBuf, String)> {
+    let pids = tasklist_mysqld_pids();
+    if pids.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut unresolved: Vec<u32> = Vec::new();
+    for pid in pids {
+        if skip_pids.contains(&pid) {
+            continue;
+        }
+        match query_process_image_path(pid) {
+            Some(exe) if exe.is_file() => {
+                let key = norm_path_key(&exe);
+                out.push((pid, key, exe, String::new()));
+            }
+            _ => unresolved.push(pid),
+        }
+    }
+    if !unresolved.is_empty() {
+        out.extend(wmi_mysqld_processes(&unresolved));
+    }
+    out
+}
+
 #[cfg(not(windows))]
-fn list_running_mysqld_processes() -> Vec<(u32, String, PathBuf, String)> {
+fn list_running_mysqld_processes(_skip_pids: &HashSet<u32>) -> Vec<(u32, String, PathBuf, String)> {
     Vec::new()
 }
 
@@ -484,7 +576,24 @@ fn collect_raw_local_mysql(path_dirs: &[PathBuf]) -> Vec<DiscoveredRaw> {
 
 pub(super) fn detect_local_mysql_services(path_dirs: &[PathBuf]) -> Vec<LocalMysqlInfo> {
     let mut raw_list = collect_raw_local_mysql(path_dirs);
-    let running_procs = list_running_mysqld_processes();
+
+    // 先查 Windows 服务状态（sc queryex，毫秒级）。服务托管的 mysqld 直接由服务状态判定，
+    // 跳过进程路径解析，避免每次刷新都调用 PowerShell/WMI（1~3 秒）。
+    let mut service_states: HashMap<String, (bool, Option<u32>)> = HashMap::new();
+    #[cfg(windows)]
+    for item in &raw_list {
+        if let Some(ref svc) = item.service_name {
+            service_states
+                .entry(svc.clone())
+                .or_insert_with(|| query_windows_service_state(svc));
+        }
+    }
+    let skip_pids: HashSet<u32> = service_states
+        .values()
+        .filter_map(|(running, pid)| if *running { *pid } else { None })
+        .collect();
+
+    let running_procs = list_running_mysqld_processes(&skip_pids);
 
     // Also include any currently-running non-Xboard mysqld process even if not in registry/common dirs
     let mut seen_keys: HashSet<String> = raw_list
@@ -545,10 +654,9 @@ pub(super) fn detect_local_mysql_services(path_dirs: &[PathBuf]) -> Vec<LocalMys
         #[cfg(windows)]
         if !running {
             if let Some(ref svc) = item.service_name {
-                let (svc_run, svc_pid) = query_windows_service_state(svc);
-                if svc_run {
+                if let Some((true, svc_pid)) = service_states.get(svc) {
                     running = true;
-                    pid = svc_pid;
+                    pid = *svc_pid;
                 }
             }
         }
@@ -590,30 +698,176 @@ pub(super) fn find_local_mysql_by_key(version_key: &str) -> Option<LocalMysqlInf
         .find(|item| item.version_key == version_key)
 }
 
+/// 配置读写专用：只根据缓存的本机发现结果定位配置文件/端口，不枚举进程与服务，
+/// 不启动任何外部命令，毫秒级返回（避免点击“配置”转圈 1~3 秒）。
+pub(super) fn find_local_mysql_for_config(version_key: &str) -> Option<LocalMysqlInfo> {
+    let dirs = super::paths::current_path_dirs();
+    for item in collect_raw_local_mysql(&dirs) {
+        let bin_key = norm_path_key(&item.bin_path);
+        let computed_key = if let Some(ref svc) = item.service_name {
+            format!("local:svc:{svc}")
+        } else {
+            format!("local:{}", short_hash(&bin_key))
+        };
+        if computed_key != version_key {
+            continue;
+        }
+        let install_dir = infer_install_dir(&item.bin_path);
+        let ver = probe_bin_version("mysql", &item.bin_path);
+        let config_path =
+            locate_local_mysql_config(&install_dir, item.defaults_file.as_deref(), &ver);
+        let port = config_path
+            .as_deref()
+            .and_then(parse_ini_port)
+            .or(Some(3306));
+        return Some(LocalMysqlInfo {
+            version_key: computed_key,
+            label: format!("MySQL-{ver}"),
+            install_dir,
+            bin_path: item.bin_path,
+            config_path,
+            service_name: item.service_name,
+            port,
+            running: false,
+            pid: None,
+        });
+    }
+    None
+}
+
+#[cfg(windows)]
+fn is_admin_user() -> bool {
+    #[link(name = "shell32")]
+    extern "system" {
+        fn IsUserAnAdmin() -> i32;
+    }
+    unsafe { IsUserAnAdmin() != 0 }
+}
+
+#[cfg(windows)]
+fn validate_service_name(svc: &str) -> Result<String, String> {
+    let trimmed = svc.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 100
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    {
+        return Err(format!("服务名不合法: {svc}"));
+    }
+    Ok(trimmed.to_string())
+}
+
+#[cfg(windows)]
+fn run_net_service(action: &str, svc: &str) -> Result<std::process::Output, String> {
+    sys_cmd("net")
+        .args([action, svc])
+        .output()
+        .map_err(|e| format!("执行 net {action} {svc} 失败: {e}"))
+}
+
+#[cfg(windows)]
+fn decode_console_bytes(bytes: &[u8]) -> String {
+    if bytes.is_empty() {
+        return String::new();
+    }
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return s.to_string();
+    }
+    // net.exe 在中文系统下按 OEM 代码页（GBK/CP936）输出，直接按 UTF-8 读会乱码
+    extern "system" {
+        fn MultiByteToWideChar(
+            code_page: u32,
+            dw_flags: u32,
+            lp_multi_byte_str: *const u8,
+            cb_multi_byte: i32,
+            lp_wide_char_str: *mut u16,
+            cch_wide_char: i32,
+        ) -> i32;
+    }
+    const CP_OEMCP: u32 = 1;
+    unsafe {
+        let needed = MultiByteToWideChar(
+            CP_OEMCP,
+            0,
+            bytes.as_ptr(),
+            bytes.len() as i32,
+            std::ptr::null_mut(),
+            0,
+        );
+        if needed <= 0 {
+            return String::from_utf8_lossy(bytes).into_owned();
+        }
+        let mut buf = vec![0u16; needed as usize];
+        let written = MultiByteToWideChar(
+            CP_OEMCP,
+            0,
+            bytes.as_ptr(),
+            bytes.len() as i32,
+            buf.as_mut_ptr(),
+            needed,
+        );
+        if written <= 0 {
+            return String::from_utf8_lossy(bytes).into_owned();
+        }
+        String::from_utf16_lossy(&buf[..written as usize])
+    }
+}
+
+#[cfg(windows)]
+fn net_output_text(out: &std::process::Output) -> String {
+    format!(
+        "{} {}",
+        decode_console_bytes(&out.stdout),
+        decode_console_bytes(&out.stderr)
+    )
+}
+
+/// 通过 UAC 提权执行 `net <action> <svc>`（会弹出 Windows 管理员授权框）。
+#[cfg(windows)]
+fn run_net_service_elevated(action: &str, svc: &str) -> Result<(), String> {
+    let svc = validate_service_name(svc)?;
+    let ps = format!(
+        "$ErrorActionPreference='Stop'; try {{ $p = Start-Process -Verb RunAs -WindowStyle Hidden -PassThru -Wait -FilePath 'net.exe' -ArgumentList '{action}','{svc}'; exit $p.ExitCode }} catch {{ exit 1223 }}"
+    );
+    let out = sys_cmd("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
+        .output()
+        .map_err(|e| format!("请求管理员权限失败: {e}"))?;
+    let code = out.status.code().unwrap_or(-1);
+    if code == 0 {
+        return Ok(());
+    }
+    if code == 1223 {
+        return Err("已取消管理员权限授权，请重试；或右键以管理员身份运行 Xboard".into());
+    }
+    let detail = net_output_text(&out);
+    Err(format!(
+        "以管理员权限执行 net {action} {svc} 失败（退出码 {code}）：{}",
+        detail.trim()
+    ))
+}
+
 pub(super) fn start_local_mysql(info: &LocalMysqlInfo) -> Result<String, String> {
     if info.running {
         return Ok(format!("{} 已在运行中", info.label));
     }
     #[cfg(windows)]
     if let Some(ref svc) = info.service_name {
-        let out = sys_cmd("net")
-            .args(["start", svc])
-            .output()
-            .map_err(|e| format!("启动 Windows 服务 {svc} 失败: {e}"))?;
+        let svc = validate_service_name(svc)?;
+        let out = run_net_service("start", &svc)?;
         if out.status.success() {
             return Ok(format!("{} 已启动", info.label));
         }
-        let err = format!(
-            "{} {}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        if err.contains("5") || err.contains("拒绝访问") || err.to_ascii_lowercase().contains("access is denied") {
-            return Err(format!(
-                "启动 Windows 系统服务「{svc}」需要管理员权限，请右键以管理员身份运行 Xboard 后重试"
-            ));
+        // 非管理员：统一尝试 UAC 提权执行（不依赖本地化的错误文案，避免乱码导致误判）
+        if !is_admin_user() {
+            run_net_service_elevated("start", &svc).map_err(|e| {
+                format!("启动 Windows 系统服务「{svc}」失败：{e}")
+            })?;
+            return Ok(format!("{} 已启动（已通过管理员权限）", info.label));
         }
-        return Err(format!("启动服务 {svc} 失败: {}", err.trim()));
+        let text = net_output_text(&out);
+        return Err(format!("启动服务 {svc} 失败: {}", text.trim()));
     }
 
     let mut args: Vec<String> = Vec::new();
@@ -667,25 +921,22 @@ pub(super) fn stop_local_mysql(info: &LocalMysqlInfo) -> Result<String, String> 
     }
     #[cfg(windows)]
     if let Some(ref svc) = info.service_name {
-        let out = sys_cmd("net")
-            .args(["stop", svc])
-            .output()
-            .map_err(|e| format!("停止 Windows 服务 {svc} 失败: {e}"))?;
+        let svc = validate_service_name(svc)?;
+        let out = run_net_service("stop", &svc)?;
         if out.status.success() {
             let _ = fs::remove_file(pid_file_for("mysql", &info.version_key));
             return Ok(format!("{} 已停止", info.label));
         }
-        let err = format!(
-            "{} {}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        if err.contains("5") || err.contains("拒绝访问") || err.to_ascii_lowercase().contains("access is denied") {
-            return Err(format!(
-                "停止 Windows 系统服务「{svc}」需要管理员权限，请右键以管理员身份运行 Xboard 后重试"
-            ));
+        // 非管理员：统一尝试 UAC 提权停止（不依赖本地化的错误文案，避免乱码导致误判）
+        if !is_admin_user() {
+            run_net_service_elevated("stop", &svc).map_err(|e| {
+                format!("停止 Windows 系统服务「{svc}」失败：{e}")
+            })?;
+            let _ = fs::remove_file(pid_file_for("mysql", &info.version_key));
+            return Ok(format!("{} 已停止（已通过管理员权限）", info.label));
         }
-        return Err(format!("停止服务 {svc} 失败: {}", err.trim()));
+        let text = net_output_text(&out);
+        return Err(format!("停止服务 {svc} 失败: {}", text.trim()));
     }
 
     if let Some(pid) = info.pid {

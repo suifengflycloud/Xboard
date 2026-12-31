@@ -22,7 +22,7 @@ import {
   TrashOutline,
 } from '@vicons/ionicons5'
 import { NButton, NIcon, NInput, NModal, useDialog, useMessage, type DropdownOption } from 'naive-ui'
-import { aiChat, cloudNotesPull, cloudNotesPush, cloudUploadImage, type CloudNote } from '@/api'
+import { aiChat, cloudNotesPull, cloudNotesPush, cloudUploadImage, notesGetDir, notesGetFile, notesLoadLocal, notesSaveLocal, notesSetDir, pickFolder, type CloudNote } from '@/api'
 import { menuIcon } from '@/components/icons/lucideIcons'
 const BoardCanvas = defineAsyncComponent(() => import('@/components/BoardCanvas.vue'))
 const FlowChart = defineAsyncComponent(() => import('@/components/FlowChart.vue'))
@@ -67,7 +67,7 @@ const resizing = ref(false)
 const dirtyIds = new Set<string>()
 let saveTimer = 0
 
-const storageKey = computed(() => `xb-cloud-notes:${cloud.user?.id || 'local'}`)
+const ownerKey = computed(() => String(cloud.user?.id || 'local'))
 const canSync = computed(() => cloud.loggedIn && cloud.dataMode === 'cloud' && Boolean(cloud.user?.token))
 const active = computed(() => notes.value.find((item) => item.id === activeId.value && !item.deleted && item.kind !== 'folder') || null)
 const folderTrail = computed(() => {
@@ -116,28 +116,48 @@ function normalize(item: Partial<CloudNote> | null | undefined): CloudNote | nul
   }
 }
 
-function loadLocal() {
+async function loadLocal() {
+  const owner = ownerKey.value
+  let list: Partial<CloudNote>[] = []
   try {
-    const raw = JSON.parse(localStorage.getItem(storageKey.value) || '[]') as Partial<CloudNote>[]
-    notes.value = Array.isArray(raw) ? raw.map(normalize).filter((item): item is CloudNote => Boolean(item)) : []
+    const saved = await notesLoadLocal(owner)
+    if (Array.isArray(saved)) list = saved
   } catch {
-    notes.value = []
+    list = []
   }
+  // 首次迁移：旧版本笔记保存在浏览器 localStorage 中，这里读取后转存为本地 JSON 文件
+  if (!list.length) {
+    try {
+      const raw = localStorage.getItem(`xb-cloud-notes:${owner}`)
+      if (raw) {
+        const legacy = JSON.parse(raw) as Partial<CloudNote>[]
+        if (Array.isArray(legacy) && legacy.length) {
+          list = legacy
+          const normalized = legacy.map(normalize).filter((item): item is CloudNote => Boolean(item))
+          await notesSaveLocal(owner, normalized).catch(() => undefined)
+          localStorage.removeItem(`xb-cloud-notes:${owner}`)
+        }
+      }
+    } catch {
+      /* ignore legacy storage */
+    }
+  }
+  notes.value = list.map(normalize).filter((item): item is CloudNote => Boolean(item))
   if (!folderTrail.value.length) currentFolder.value = ''
   if (!notes.value.some((item) => item.id === activeId.value && !item.deleted && item.kind !== 'folder')) {
     activeId.value = visible.value.find((item) => item.kind !== 'folder')?.id || ''
   }
 }
 
-function saveLocal() {
+async function saveLocal() {
   const kept = notes.value
     .slice()
     .sort((a, b) => b.updated_ms - a.updated_ms)
     .slice(0, 300)
   try {
-    localStorage.setItem(storageKey.value, JSON.stringify(kept))
+    await notesSaveLocal(ownerKey.value, kept)
   } catch {
-    /* ignore quota exceeded */
+    /* 目录被删除/不可写时忽略，下次保存会重试 */
   }
 }
 
@@ -150,7 +170,7 @@ function merge(remote: CloudNote[]) {
     if (!local || item.updated_ms >= local.updated_ms) map.set(item.id, item)
   }
   notes.value = [...map.values()]
-  saveLocal()
+  void saveLocal()
   if (!notes.value.some((item) => item.id === activeId.value && !item.deleted && item.kind !== 'folder')) {
     activeId.value = visible.value.find((item) => item.kind !== 'folder')?.id || ''
   }
@@ -159,7 +179,7 @@ function merge(remote: CloudNote[]) {
 function markDirty(note: CloudNote, immediate = false) {
   note.updated_ms = Date.now()
   dirtyIds.add(note.id)
-  if (immediate) saveLocal()
+  if (immediate) void saveLocal()
 }
 
 async function pushDirty(remote?: CloudNote[]) {
@@ -179,7 +199,7 @@ async function pushDirty(remote?: CloudNote[]) {
 
 async function syncAll() {
   if (!canSync.value || !cloud.user?.token) {
-    syncText.value = cloud.loggedIn ? '离线模式，仅保存在本机' : '未登录，仅保存在本机'
+    syncText.value = '数据仅保存在本机'
     return
   }
   syncing.value = true
@@ -203,7 +223,7 @@ function scheduleSave(note: CloudNote | null = active.value) {
   markDirty(note, false)
   window.clearTimeout(saveTimer)
   saveTimer = window.setTimeout(() => {
-    saveLocal()
+    void saveLocal()
     void pushDirty()
       .then(() => {
         if (canSync.value) syncText.value = '已同步到云端'
@@ -733,9 +753,9 @@ function onKeydown(event: KeyboardEvent) {
   }
 }
 
-watch(storageKey, () => {
+watch(ownerKey, async () => {
   currentFolder.value = ''
-  loadLocal()
+  await loadLocal()
   void syncAll()
 })
 
@@ -746,9 +766,9 @@ watch(
   },
 )
 
-onMounted(() => {
+onMounted(async () => {
   notesAlive = true
-  loadLocal()
+  await loadLocal()
   void syncAll()
   window.addEventListener('keydown', onKeydown)
 })
@@ -759,15 +779,59 @@ onActivated(() => {
 
 onDeactivated(() => {
   notesAlive = false
-  saveLocal()
+  void saveLocal()
 })
 
 onUnmounted(() => {
   notesAlive = false
   window.clearTimeout(saveTimer)
   window.removeEventListener('keydown', onKeydown)
-  saveLocal()
+  void saveLocal()
 })
+
+const notesDirOpen = ref(false)
+const notesDir = ref('')
+const notesFile = ref('')
+
+async function refreshNotesDir() {
+  try {
+    notesDir.value = await notesGetDir()
+    notesFile.value = await notesGetFile(ownerKey.value)
+  } catch {
+    /* ignore */
+  }
+}
+
+async function openNotesDir() {
+  await refreshNotesDir()
+  notesDirOpen.value = true
+}
+
+async function changeNotesDir() {
+  try {
+    const picked = await pickFolder('选择云笔记存储目录')
+    if (!picked) return
+    await saveLocal()
+    notesDir.value = await notesSetDir(picked)
+    notesFile.value = await notesGetFile(ownerKey.value)
+    await saveLocal()
+    message.success('笔记存储目录已更新，当前笔记已保存到新目录')
+  } catch (e) {
+    message.error(String(e))
+  }
+}
+
+async function resetNotesDir() {
+  try {
+    await saveLocal()
+    notesDir.value = await notesSetDir(null)
+    notesFile.value = await notesGetFile(ownerKey.value)
+    await saveLocal()
+    message.success('已恢复默认笔记目录')
+  } catch (e) {
+    message.error(String(e))
+  }
+}
 </script>
 
 <template>
@@ -778,6 +842,9 @@ onUnmounted(() => {
           <NIcon :size="14"><SearchOutline /></NIcon>
           <input v-model="query" placeholder="搜索笔记" />
         </label>
+        <button type="button" class="new" title="笔记存储位置" @click="openNotesDir">
+          <NIcon :size="16"><FolderOutline /></NIcon>
+        </button>
         <button type="button" class="new" title="新建" @click="openCreate">
           <NIcon :size="16"><AddOutline /></NIcon>
         </button>
@@ -932,10 +999,32 @@ onUnmounted(() => {
       <template v-else>
         <NIcon class="note-art" size="34"><DocumentTextOutline /></NIcon>
         <h2>创建第一篇笔记</h2>
-        <span>{{ cloud.loggedIn ? '登录状态下会同步到云端' : '登录后可在其他设备继续编辑' }}</span>
+        <span>笔记自动保存在本机，无需登录即可使用</span>
         <button type="button" class="create" @click="openCreate">新建笔记</button>
       </template>
     </section>
+
+    <div v-if="notesDirOpen" class="mask" @click.self="notesDirOpen = false">
+      <div class="dialog" role="dialog" aria-label="笔记存储位置">
+        <header>
+          <h3>笔记存储位置</h3>
+          <button type="button" class="close" @click="notesDirOpen = false">关闭</button>
+        </header>
+        <p class="dir-tip">笔记数据以 JSON 文件保存在本机目录中，不会上传到任何服务器。</p>
+        <label class="extra">
+          <span>存储目录</span>
+          <input :value="notesDir" readonly />
+        </label>
+        <label class="extra">
+          <span>当前文件</span>
+          <input :value="notesFile" readonly />
+        </label>
+        <div class="dialog-actions">
+          <button type="button" class="ghost" @click="resetNotesDir">恢复默认</button>
+          <button type="button" class="create" @click="changeNotesDir">更改目录</button>
+        </div>
+      </div>
+    </div>
 
     <div v-if="createOpen" class="mask" @click.self="createOpen = false">
       <div class="dialog" role="dialog" aria-label="新建笔记">
@@ -1593,6 +1682,13 @@ html.dark .item-more:hover {
 .kind.on .tile {
   transform: translateY(-1px);
   box-shadow: 0 6px 14px -3px rgba(0, 0, 0, 0.18);
+}
+
+.dir-tip {
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--xb-text-muted);
 }
 
 .dialog-actions {

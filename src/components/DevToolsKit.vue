@@ -3,6 +3,7 @@ import ToolTextPanel from '@/components/ToolTextPanel.vue'
 import { computed, onUnmounted, ref } from 'vue'
 import { CopyOutline, PlayOutline, StopOutline, TrashOutline } from '@vicons/ionicons5'
 import { NButton, NCheckbox, NIcon, NInput, NRadioButton, NRadioGroup, NTag, useMessage } from 'naive-ui'
+import { httpRequest } from '@/api'
 
 const props = defineProps<{ tool: string }>()
 const message = useMessage()
@@ -126,20 +127,27 @@ const timingUrl = ref('https://example.com')
 const timingLoading = ref(false)
 const timingResult = ref<{ status: number; totalMs: number; size: number; headers: Array<[string, string]>; error?: string } | null>(null)
 async function runTiming() {
-  const url = timingUrl.value.trim()
-  if (!url) return
+  const raw = timingUrl.value.trim()
+  if (!raw) return
+  // 没有写协议时默认 https
+  const url = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`
   timingLoading.value = true
   timingResult.value = null
   const start = performance.now()
   try {
-    const resp = await fetch(url, { method: 'GET' })
-    const text = await resp.text()
+    // 通过 Rust 后端发请求，绕过 WebView 的跨域（CORS）限制，任意站点都能分析
+    const resp = await httpRequest({ method: 'GET', url, timeoutMs: 30000, followRedirects: true })
     const totalMs = Math.round(performance.now() - start)
-    const headers: Array<[string, string]> = []
-    resp.headers.forEach((v, k) => headers.push([k, v]))
-    timingResult.value = { status: resp.status, totalMs, size: new Blob([text]).size, headers }
+    const headers: Array<[string, string]> = resp.headers.map((h) => [h.name, h.value])
+    timingResult.value = { status: resp.status, totalMs, size: resp.size, headers }
   } catch (e) {
-    timingResult.value = { status: 0, totalMs: Math.round(performance.now() - start), size: 0, headers: [], error: String(e) }
+    timingResult.value = {
+      status: 0,
+      totalMs: Math.round(performance.now() - start),
+      size: 0,
+      headers: [],
+      error: e instanceof Error ? e.message : String(e),
+    }
   } finally {
     timingLoading.value = false
   }

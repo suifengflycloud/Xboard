@@ -1,12 +1,11 @@
 #![allow(dead_code)]
-use crate::settings::{app_data_dir, get_setting, open_app_db, set_setting};
+use crate::settings::{app_data_dir, get_setting, set_setting};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use parking_lot::Mutex;
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN};
 use ring::pbkdf2;
 use ring::rand::{SecureRandom, SystemRandom};
-use rusqlite::params;
 use std::fs;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -336,8 +335,5 @@ pub fn vault_set(key: String, value: String) -> Result<(), String> {
 #[tauri::command]
 pub fn vault_remove(key: String) -> Result<(), String> {
     let db_key = vault_db_key(&key)?;
-    let conn = open_app_db()?;
-    conn.execute("DELETE FROM app_settings WHERE key = ?1", params![db_key])
-        .map_err(|e| format!("删除安全项失败: {e}"))?;
-    Ok(())
+    crate::settings::remove_setting(&db_key).map_err(|e| format!("删除安全项失败: {e}"))
 }

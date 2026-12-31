@@ -1,8 +1,10 @@
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::LazyLock;
+use parking_lot::Mutex;
 
 /// 应用数据目录：%LOCALAPPDATA%/x-board/
 pub fn app_data_dir() -> PathBuf {
@@ -372,6 +374,7 @@ pub fn save_settings(app: tauri::AppHandle, settings: AppSettings) -> Result<App
         .map_err(|e| format!("保存设置失败: {e}"))?;
     }
     tx.commit().map_err(|e| format!("提交设置失败: {e}"))?;
+    invalidate_settings_cache();
     if previous.tray_enabled != settings.tray_enabled {
         crate::tray::apply_tray(&app);
     }
@@ -389,15 +392,42 @@ pub fn get_app_info() -> AppInfo {
     }
 }
 
+/// 键值设置的内存缓存：软件服务列表刷新一次会读取数百次设置，
+/// 每次都 open SQLite 连接会明显拖慢界面；缓存后全部写路径同步更新/失效。
+static SETTINGS_CACHE: LazyLock<Mutex<Option<HashMap<String, String>>>> =
+    LazyLock::new(|| Mutex::new(None));
+
+fn load_all_settings() -> Option<HashMap<String, String>> {
+    let conn = open_app_db().ok()?;
+    let mut stmt = conn.prepare("SELECT key, value FROM app_settings").ok()?;
+    let rows = stmt
+        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+        .ok()?;
+    let mut map = HashMap::new();
+    for row in rows.flatten() {
+        map.insert(row.0, row.1);
+    }
+    Some(map)
+}
+
+/// 清空设置缓存（批量 SQL 写入或外部变更后调用，下次读取会重新加载）
+pub(crate) fn invalidate_settings_cache() {
+    *SETTINGS_CACHE.lock() = None;
+}
+
 /// 读取任意键值（供 env 等模块使用）
 pub fn get_setting(key: &str) -> Option<String> {
-    let conn = open_app_db().ok()?;
-    conn.query_row(
-        "SELECT value FROM app_settings WHERE key = ?1",
-        params![key],
-        |row| row.get(0),
-    )
-    .ok()
+    {
+        let guard = SETTINGS_CACHE.lock();
+        if let Some(map) = guard.as_ref() {
+            return map.get(key).cloned();
+        }
+    }
+    let mut guard = SETTINGS_CACHE.lock();
+    if guard.is_none() {
+        *guard = load_all_settings();
+    }
+    guard.as_ref().and_then(|map| map.get(key).cloned())
 }
 
 /// 写入任意键值
@@ -409,6 +439,20 @@ pub fn set_setting(key: &str, value: &str) -> Result<(), String> {
         params![key, value],
     )
     .map_err(|e| format!("保存设置失败: {e}"))?;
+    if let Some(map) = SETTINGS_CACHE.lock().as_mut() {
+        map.insert(key.to_string(), value.to_string());
+    }
+    Ok(())
+}
+
+/// 删除任意键值
+pub(crate) fn remove_setting(key: &str) -> Result<(), String> {
+    let conn = open_app_db()?;
+    conn.execute("DELETE FROM app_settings WHERE key = ?1", params![key])
+        .map_err(|e| format!("删除设置失败: {e}"))?;
+    if let Some(map) = SETTINGS_CACHE.lock().as_mut() {
+        map.remove(key);
+    }
     Ok(())
 }
 
