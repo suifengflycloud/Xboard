@@ -114,7 +114,7 @@ Tauri 会在 `http://localhost:1420` 启动 Vite 并打开桌面窗口。请使�
 
 1. 在 GitHub 创建一个**私有仓库**（建议先提交一个 README，让默认分支存在）。准备 Fine-grained Token（只授予该仓库 Contents 读写权限）或 GitHub OAuth App 的 Client ID（应用设置中需勾选 Enable Device Flow）。
 2. 点击顶栏「GitHub 登录」完成授权，点击头像进入账号面板，填写仓库（`owner/repo`）、分支、仓库内路径与至少 12 位的同步口令，点击「立即同步」。
-3. 同步内容：连接配置（每条连接完整信息加密，`profiles.json`）、云笔记（整份 JSON 加密，`notes.json`）、图床图片（AES-256-GCM 加密为 `images/*.enc`）。全部使用同步口令经 PBKDF2 派生的密钥做端到端加密，仓库中不保存任何明文；**AI 配置与 API Key 不参与同步**。
+3. 同步内容：连接配置（每条连接完整信息加密，`profiles/profiles.json`）、云笔记（整份 JSON 加密，`notes/notes.json`）、图床图片（AES-256-GCM 加密为 `images/*.enc`），三类数据各自放在同步根目录下的 `profiles/`、`notes/`、`images/` 子文件夹中（无需手动创建目录）。全部使用同步口令经 PBKDF2 派生的密钥做端到端加密，仓库中不保存任何明文；**AI 配置与 API Key 不参与同步**。
 4. 其他设备登录同一 GitHub 账号、填写相同仓库与口令后同步即可恢复数据。
 
 ### 仓库结构
@@ -143,7 +143,7 @@ Xboard 默认要求确认。你可以分别允许自然语言查询、修正后�
 
 1. 同步前建议备份每台设备的 `app.db` 与 `vault.key`（两者一起保存在受保护的位置）。
 2. 登录 GitHub 后，在账号面板填写私有仓库 `owner/repo`、分支（默认 `main`）、仓库内路径（默认 `xboard`）和至少 12 位的同步口令；各台设备使用同一个口令。
-3. 连接配置逐条加密上传（`profiles.json`），云笔记整份 JSON 加密上传（`notes.json`），图床图片加密为 `images/<文件名>.enc` 上传；仓库里只有密文，没有明文。
+3. 连接配置逐条加密上传（`profiles/profiles.json`），云笔记整份 JSON 加密上传（`notes/notes.json`），图床图片加密为 `images/<文件名>.enc` 上传；仓库里只有密文，没有明文。旧版本放在根目录的 `profiles.json`、`notes.json` 会在下次同步时自动迁移到对应子文件夹并清理。
 4. 同步会比较本地、远端与上次同步版本：不同连接的修改自动合并，删除使用加密标记；双方同时修改同一条连接时会停止同步并提示冲突，请协调后重试。文件级并发写入通过 GitHub 文件 `sha` 检测并自动重试一次。
 5. 同步口令无法找回，忘记口令将无法解密仓库中已有数据。**AI 配置与 API Key 只保存在本机，不会同步到 GitHub。**
 

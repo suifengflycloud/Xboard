@@ -114,7 +114,7 @@ The desktop app no longer ships a website or account backend. Sign-in uses GitHu
 
 1. Create a **private GitHub repository** (commit a README first so the default branch exists). Prepare either a Fine-grained Token limited to that repository's Contents read/write, or the Client ID of a GitHub OAuth App with Enable Device Flow checked.
 2. Click **GitHub login** in the top bar, then open the account panel from your avatar, fill in the repository (`owner/repo`), branch, path inside the repository, and a sync passphrase of at least 12 characters, and click **Sync now**.
-3. Synced data: connection profiles (each profile fully encrypted, `profiles.json`), cloud notes (the whole JSON encrypted, `notes.json`), and image-bed images (AES-256-GCM encrypted as `images/*.enc`). Everything is end-to-end encrypted with a key derived from the sync passphrase via PBKDF2, so the repository contains no plaintext. **AI settings and API keys are never synced.**
+3. Synced data: connection profiles (each profile fully encrypted, `profiles/profiles.json`), cloud notes (the whole JSON encrypted, `notes/notes.json`), and image-bed images (AES-256-GCM encrypted as `images/*.enc`). Each category lives in its own subfolder (`profiles/`, `notes/`, `images/`) under the sync root; folders are created automatically by GitHub when writing files. Everything is end-to-end encrypted with a key derived from the sync passphrase via PBKDF2, so the repository contains no plaintext. **AI settings and API keys are never synced.**
 4. On another device, sign in with the same GitHub account, use the same repository and passphrase, and sync to restore the data.
 
 ### Repository layout
@@ -143,7 +143,7 @@ Xboard asks for confirmation by default. You can separately allow natural-langua
 
 1. Back up each device's `app.db` and `vault.key` together in protected storage before syncing.
 2. After signing in with GitHub, open the account panel and fill in the private repository `owner/repo`, branch (default `main`), path inside the repository (default `xboard`), and a sync passphrase of at least 12 characters. Use the same passphrase on every device.
-3. Connection profiles are uploaded one by one in encrypted form (`profiles.json`), cloud notes are uploaded as one encrypted JSON document (`notes.json`), and image-bed images are encrypted as `images/<file>.enc`. The repository stores ciphertext only.
+3. Connection profiles are uploaded one by one in encrypted form (`profiles/profiles.json`), cloud notes are uploaded as one encrypted JSON document (`notes/notes.json`), and image-bed images are encrypted as `images/<file>.enc`. The repository stores ciphertext only. Legacy root-level `profiles.json` / `notes.json` from older versions are migrated into the new subfolders and removed automatically on the next sync.
 4. Sync compares the local, remote, and last synchronized versions. Changes to different connections merge automatically; deletions use encrypted markers. If both sides changed the same connection, sync stops and reports a conflict for you to reconcile. Concurrent file writes are detected through the GitHub file `sha` and retried once automatically.
 5. The sync passphrase cannot be recovered. **AI settings and API keys stay on your device and are never synced to GitHub.**
 

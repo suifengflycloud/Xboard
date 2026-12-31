@@ -168,8 +168,9 @@ onUnmounted(() => {
         <p v-if="gh.lastResult" class="ok-line">{{ gh.lastResult.message }}</p>
         <p class="foot-tip">
           仓库需为<strong>私有仓库</strong>；Token 仅需该仓库 Contents 读写权限。同步文件在仓库中的位置：
-          <code>{{ (path || 'xboard').replace(/^\/+|\/+$/g, '') }}/profiles.json</code>、
-          <code>notes.json</code>、<code>images/*.enc</code>。
+          <code>{{ (path || 'xboard').replace(/^\/+|\/+$/g, '') }}/profiles/profiles.json</code>、
+          <code>{{ (path || 'xboard').replace(/^\/+|\/+$/g, '') }}/notes/notes.json</code>、
+          <code>{{ (path || 'xboard').replace(/^\/+|\/+$/g, '') }}/images/*.enc</code>。
         </p>
       </div>
     </div>

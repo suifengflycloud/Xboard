@@ -113,15 +113,21 @@ pub(crate) async fn sync_profiles_github(
     let _guard = SERIAL.lock().await;
     let owner = current_owner();
     let before = local(&open_app_db()?, &owner)?;
-    let path = format!("{}/profiles.json", dir.trim_matches('/'));
+    let root = dir.trim_matches('/');
+    let path = format!("{root}/profiles/profiles.json");
+    let legacy_path = format!("{root}/profiles.json");
     let mut attempts = 0u8;
     loop {
         attempts += 1;
-        let remote_file = crate::github_sync::gh_get_text(token, repo, branch, &path).await?;
-        let (remote_file, sha) = match remote_file {
-            Some((text, sha)) => (Some(text), Some(sha)),
-            None => (None, None),
-        };
+        // 优先读取新位置 profiles/profiles.json；不存在时回退读取旧位置 profiles.json，作为待迁移内容
+        let (remote_file, sha, legacy_sha): (Option<String>, Option<String>, Option<String>) =
+            match crate::github_sync::gh_get_text(token, repo, branch, &path).await? {
+                Some((text, sha)) => (Some(text), Some(sha), None),
+                None => match crate::github_sync::gh_get_text(token, repo, branch, &legacy_path).await? {
+                    Some((text, old_sha)) => (Some(text), None, Some(old_sha)),
+                    None => (None, None, None),
+                },
+            };
         let snapshot: Option<Snapshot> = match remote_file {
             Some(text) => Some(
                 serde_json::from_str::<Snapshot>(&text)
@@ -152,7 +158,8 @@ pub(crate) async fn sync_profiles_github(
             }
         }
         let merged = merge(base, &before, &remote, &mut marker.deleted)?;
-        let need_push = snapshot.is_none() || !has_marker || merged != remote;
+        // sha 为 None 表示新位置还没有文件（首次同步或从旧位置迁移），必须写入新位置
+        let need_push = sha.is_none() || !has_marker || merged != remote;
         if need_push {
             marker.ids = merged.keys().cloned().collect();
             let encrypted = seal(
@@ -184,6 +191,18 @@ pub(crate) async fn sync_profiles_github(
                 Ok(()) => {}
                 Err(e) if e.starts_with("CONFLICT") && attempts < 2 => continue,
                 Err(e) => return Err(strip_conflict(e)),
+            }
+            // 迁移收尾：新位置写入成功后删除旧位置 {root}/profiles.json（失败不影响本次同步）
+            if let Some(old_sha) = legacy_sha.as_deref() {
+                let _ = crate::github_sync::gh_delete_file(
+                    token,
+                    repo,
+                    branch,
+                    &legacy_path,
+                    old_sha,
+                    "xboard: migrate profiles to profiles/",
+                )
+                .await;
             }
         }
 

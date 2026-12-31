@@ -1,7 +1,9 @@
 //! GitHub 登录（OAuth Device Flow / Personal Access Token）与私有仓库加密同步：
-//! - 连接配置：每条连接完整信息用同步口令派生的密钥加密后同步（profiles.json）
-//! - 云笔记：整份 JSON 加密后同步（notes.json）
+//! - 连接配置：每条连接完整信息加密后同步（profiles/profiles.json）
+//! - 云笔记：整份 JSON 加密后同步（notes/notes.json）
 //! - 图床图片：AES-256-GCM 加密后同步（images/<文件名>.enc）
+//! 三类数据各自放在同步根目录下的 profiles/、notes/、images/ 子文件夹中；
+//! 旧版根目录下的 profiles.json / notes.json 会在同步时自动迁移到新位置并清理。
 //! AI 配置与 API Key 不参与任何同步，只保存在本机。
 
 use crate::account::types::CloudNote;
@@ -429,10 +431,15 @@ pub(crate) async fn gh_get_text(
         .chars()
         .filter(|c| !c.is_whitespace())
         .collect();
-    let bytes = B64
-        .decode(content.as_bytes())
-        .map_err(|_| "解码 GitHub 文件内容失败（文件可能超过 1MB）".to_string())?;
-    Ok(Some((String::from_utf8_lossy(&bytes).into_owned(), sha)))
+    if let Ok(bytes) = B64.decode(content.as_bytes()) {
+        return Ok(Some((String::from_utf8_lossy(&bytes).into_owned(), sha)));
+    }
+    // GitHub Contents API 对超过 1MB 的文件不在 JSON 中内联内容（content 为空），
+    // 此时回退用 raw 媒体类型重新下载，避免大文件（如笔记较多时的 notes.json）同步失败。
+    if let Some(bytes) = gh_get_raw(token, repo, branch, path).await? {
+        return Ok(Some((String::from_utf8_lossy(&bytes).into_owned(), sha)));
+    }
+    Ok(None)
 }
 
 /// 读取原始二进制文件（图床图片），文件不存在返回 None
@@ -538,6 +545,29 @@ pub(crate) async fn gh_put_file(
     Err(text)
 }
 
+/// 删除仓库文件（用于旧结构迁移后清理根目录下的遗留文件）
+pub(crate) async fn gh_delete_file(
+    token: &str,
+    repo: &str,
+    branch: &str,
+    path: &str,
+    sha: &str,
+    message: &str,
+) -> Result<(), String> {
+    let url = format!("{GH_API}/repos/{repo}/contents/{}", encode_path(path));
+    let body = json!({ "message": message, "sha": sha, "branch": branch });
+    let resp = authed(http().delete(&url), token, "application/vnd.github+json")
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("连接 GitHub 失败：{e}"))?;
+    let status = resp.status();
+    if status.is_success() || status.as_u16() == 404 {
+        return Ok(());
+    }
+    Err(gh_error_text(resp).await)
+}
+
 fn strip_conflict(err: String) -> String {
     err.strip_prefix("CONFLICT: ")
         .map(|s| s.to_string())
@@ -559,19 +589,27 @@ fn load_base() -> crate::account::profile_sync::Profiles {
 async fn sync_notes(token: &str, cfg: &SyncConfigView, key: &[u8; 32]) -> Result<usize, String> {
     let owner = crate::account::profiles::current_owner();
     let local = crate::notes_storage::read_notes(&owner).unwrap_or_default();
-    let path = format!("{}/notes.json", cfg.path.trim_matches('/'));
+    let root = cfg.path.trim_matches('/');
+    let path = format!("{root}/notes/notes.json");
+    let legacy_path = format!("{root}/notes.json");
     let mut attempts = 0u8;
     loop {
         attempts += 1;
-        let remote = gh_get_text(token, &cfg.repo, &cfg.branch, &path).await?;
-        let (remote_notes, sha): (Vec<CloudNote>, Option<String>) = match remote {
-            Some((text, sha)) => {
+        // 读取新位置 notes/notes.json；不存在时回退读取旧位置 notes.json，作为待迁移内容
+        let (remote_raw, sha, legacy_sha): (Option<String>, Option<String>, Option<String>) =
+            match gh_get_text(token, &cfg.repo, &cfg.branch, &path).await? {
+                Some((text, sha)) => (Some(text), Some(sha), None),
+                None => match gh_get_text(token, &cfg.repo, &cfg.branch, &legacy_path).await? {
+                    Some((text, old_sha)) => (Some(text), None, Some(old_sha)),
+                    None => (None, None, None),
+                },
+            };
+        let remote_notes: Vec<CloudNote> = match remote_raw {
+            Some(text) => {
                 let plain = unseal(key, text.trim())?;
-                let list: Vec<CloudNote> = serde_json::from_str(&plain)
-                    .map_err(|e| format!("远端笔记解析失败：{e}"))?;
-                (list, Some(sha))
+                serde_json::from_str(&plain).map_err(|e| format!("远端笔记解析失败：{e}"))?
             }
-            None => (Vec::new(), None),
+            None => Vec::new(),
         };
         // 按笔记 ID 合并：保留 updated_ms 更新的版本
         let mut map: BTreeMap<String, CloudNote> = BTreeMap::new();
@@ -602,6 +640,18 @@ async fn sync_notes(token: &str, cfg: &SyncConfigView, key: &[u8; 32]) -> Result
                 Ok(()) => {}
                 Err(e) if e.starts_with("CONFLICT") && attempts < 2 => continue,
                 Err(e) => return Err(strip_conflict(e)),
+            }
+            // 迁移收尾：新位置写入成功后删除旧位置 {root}/notes.json（失败不影响本次同步）
+            if let Some(old_sha) = legacy_sha.as_deref() {
+                let _ = gh_delete_file(
+                    token,
+                    &cfg.repo,
+                    &cfg.branch,
+                    &legacy_path,
+                    old_sha,
+                    "xboard: migrate notes to notes/",
+                )
+                .await;
             }
         }
         if merged != local {
